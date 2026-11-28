@@ -34,13 +34,13 @@ pub fn process_commit_finalize(
 
     // return: 126
 
-    let state_update = match args.payload_kind_x() {
+    let state_update = match args.payload_kind() {
         value if value == CommitPayloadKind::FullData.value() => {
-            CommitStateUpdate::FullData(args.payload_x())
+            CommitStateUpdate::FullData(args.payload())
         }
         value if value == CommitPayloadKind::Diff.value() => {
             CommitStateUpdate::Diff(dpi::diff::DiffSet::try_new(
-                args.payload_x(),
+                args.payload(),
             )?)
         }
         _ => return Err(ProgramError::InvalidInstructionData),
@@ -48,7 +48,7 @@ pub fn process_commit_finalize(
 
     // return: 162 CU
 
-    const BRANCH: u32 = 2;
+    const BRANCH: u32 = 1;
 
     let input = if BRANCH == 1 {
         // cu: 201
