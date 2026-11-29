@@ -12,8 +12,8 @@ use pinocchio::{
 };
 use pinocchio_system::instructions as system;
 use wheels::{
-    layout::{LayoutStorageMut, LayoutStorageMutUnchecked, LayoutWriteGuard},
-    require, require_eq, require_eq_keys, require_ge, require_signer,
+    layout::LayoutStorageMutUnchecked, require, require_eq, require_eq_keys,
+    require_ge, require_signer,
 };
 
 use crate::{
@@ -41,33 +41,13 @@ pub(crate) struct CommitFinalizeInput<'a> {
     pub(crate) state_update: CommitStateUpdate<'a>,
 }
 
-#[inline(always)]
-pub(crate) fn apply_commit_finalize(
-    current_validator: &AccountView,
-    delegated_account: &AccountView,
-    delegation_state: &AccountView,
-    delegation_cluster: &AccountView,
-    input: CommitFinalizeInput<'_>,
-) -> ProgramResult {
-    require_signer!(current_validator);
-    let state_data = LayoutStorageMut::borrow_data_mut(delegation_state)?;
-    apply_commit_finalize_with_state_data(
-        current_validator,
-        delegated_account,
-        delegation_state,
-        delegation_cluster,
-        state_data,
-        input,
-    )
-}
-
 /// Applies CommitFinalize without runtime borrow tracking for DelegationState.
 ///
 /// # Safety
 ///
 /// No other reference to the state account's data may overlap this call.
 #[inline(always)]
-pub(crate) unsafe fn apply_commit_finalize_with_unchecked_state(
+pub(crate) unsafe fn apply_commit_finalize(
     current_validator: &AccountView,
     delegated_account: &AccountView,
     delegation_state: &AccountView,
@@ -75,56 +55,32 @@ pub(crate) unsafe fn apply_commit_finalize_with_unchecked_state(
     input: CommitFinalizeInput<'_>,
 ) -> ProgramResult {
     require_signer!(current_validator);
-    // SAFETY: this function forwards its documented requirements.
+    // SAFETY: this function's caller guarantees exclusive state-data access.
     let state_data = unsafe {
         LayoutStorageMutUnchecked::borrow_data_mut_unchecked(delegation_state)
     };
-    apply_commit_finalize_with_state_data(
-        current_validator,
-        delegated_account,
-        delegation_state,
-        delegation_cluster,
-        state_data,
-        input,
-    )
-}
 
-///
-/// CHECKPOINT: The following checks are deliberately omitted:
-///
-/// - validator writability: the runtime rejects any required lamport mutation;
-///
-/// - delegated-account writability: the runtime rejects any required mutation;
-///
-/// - delegated-account ownership: the runtime rejects any data mutation,
-///   resize, or lamport debit that requires DLP ownership;
-///
-/// - state ownership and writability: `last_commit_seq` always changes, so the
-///   runtime enforces both and rolls the instruction back atomically.
-///
-/// - state discriminator: the fixed `DELEGATION_STATE_SEED` in the authenticated
-///   PDA derivation proves that this account belongs to the delegation-state
-///   namespace;
-///
-/// - serialized delegated-account binding: the authenticated state PDA is
-///   derived from the passed delegated-account address, so the address already
-///   proves this binding.
-///
-/// The canonical state address is still validated below. Any check not listed
-/// here must not be assumed safe to omit.
-///
-#[inline(always)]
-fn apply_commit_finalize_with_state_data<StateData>(
-    current_validator: &AccountView,
-    delegated_account: &AccountView,
-    delegation_state: &AccountView,
-    delegation_cluster: &AccountView,
-    state_data: StateData,
-    input: CommitFinalizeInput<'_>,
-) -> ProgramResult
-where
-    StateData: LayoutWriteGuard,
-{
+    // CHECKPOINT: The following checks are deliberately omitted:
+    //
+    // - validator writability: the runtime rejects any required lamport mutation;
+    //
+    // - delegated-account writability: the runtime rejects any required mutation;
+    //
+    // - delegated-account ownership: the runtime rejects any data mutation,
+    //   resize, or lamport debit that requires DLP ownership;
+    //
+    // - state ownership and writability: `last_commit_seq` always changes, so the
+    //   runtime enforces both and rolls the instruction back atomically.
+    //
+    // - state discriminator: the fixed `DELEGATION_STATE_SEED` in the authenticated
+    //   PDA derivation proves that this account belongs to the delegation-state
+    //   namespace;
+    //
+    // - serialized delegated-account binding: the authenticated state PDA is
+    //   derived from the passed delegated-account address, so the address already
+    //   proves this binding.
+    // The canonical state address is still validated below. Any check not listed
+    // here must not be assumed safe to omit.
     // return: 201 CU
 
     //if delegation_state.data_len() < 100000 {

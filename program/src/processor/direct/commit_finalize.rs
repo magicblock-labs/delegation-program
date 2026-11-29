@@ -4,8 +4,7 @@ use pinocchio::{error::ProgramError, AccountView, ProgramResult};
 use wheels::{layout::Decodable, require_n_accounts};
 
 use crate::processor::internal::{
-    apply_commit_finalize_with_unchecked_state, CommitFinalizeInput,
-    CommitStateUpdate,
+    apply_commit_finalize, CommitFinalizeInput, CommitStateUpdate,
 };
 
 /// Commit and immediately apply one state update for a Direct cluster.
@@ -62,7 +61,7 @@ pub fn process_commit_finalize(
     // implementation authenticates the canonical state PDA before borrowing
     // any other account data, and the state account is not passed to CPI.
     unsafe {
-        apply_commit_finalize_with_unchecked_state(
+        apply_commit_finalize(
             current_validator,
             delegated_account,
             delegation_state,

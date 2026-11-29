@@ -8,6 +8,7 @@ use pinocchio::{
 };
 use wheels::{
     layout::Decodable, require_eq, require_eq_keys, require_n_accounts,
+    require_ne_keys,
 };
 
 use crate::processor::internal::{
@@ -48,6 +49,16 @@ pub fn process_commit_finalize_from_buffer(
         args.commit_seq(),
     )?;
 
+    // CHECKPOINT: The StateBuffer payload remains borrowed through
+    // finalization. Reject duplicated account positions before taking the
+    // shared unchecked DelegationState borrow. A future const-generic
+    // checked/unchecked mode could replace this explicit check.
+    require_ne_keys!(
+        state_buffer.address(),
+        delegation_state.address(),
+        ProgramError::InvalidArgument
+    );
+
     let state_update = match args.payload_kind() {
         value if value == CommitPayloadKind::FullData.value() => {
             CommitStateUpdate::FullData(buffer.payload().as_slice())
@@ -60,18 +71,22 @@ pub fn process_commit_finalize_from_buffer(
         _ => return Err(ProgramError::InvalidInstructionData),
     };
 
-    apply_commit_finalize(
-        current_validator,
-        delegated_account,
-        delegation_state,
-        delegation_cluster,
-        CommitFinalizeInput {
-            commit_seq: args.commit_seq(),
-            lamports: args.lamports(),
-            allow_undelegation: args.allow_undelegation(),
-            state_update,
-        },
-    )
+    // SAFETY: The distinctness check above proves that the mutable state borrow
+    // cannot alias the live StateBuffer payload reference.
+    unsafe {
+        apply_commit_finalize(
+            current_validator,
+            delegated_account,
+            delegation_state,
+            delegation_cluster,
+            CommitFinalizeInput {
+                commit_seq: args.commit_seq(),
+                lamports: args.lamports(),
+                allow_undelegation: args.allow_undelegation(),
+                state_update,
+            },
+        )
+    }
 }
 
 fn validate_state_buffer(
