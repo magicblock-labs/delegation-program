@@ -4,7 +4,8 @@ use pinocchio::{error::ProgramError, AccountView, ProgramResult};
 use wheels::{layout::Decodable, require_n_accounts};
 
 use crate::processor::internal::{
-    apply_commit_finalize, CommitFinalizeInput, CommitStateUpdate,
+    apply_commit_finalize_with_unchecked_state, CommitFinalizeInput,
+    CommitStateUpdate,
 };
 
 /// Commit and immediately apply one state update for a Direct cluster.
@@ -85,18 +86,23 @@ pub fn process_commit_finalize(
     //    return Ok(());
     //}
 
-    apply_commit_finalize(
-        current_validator,
-        delegated_account,
-        delegation_state,
-        delegation_cluster,
-        input,
-        //CommitFinalizeInput {
-        //    commit_seq: args.commit_seq(),
-        //    lamports: args.lamports(),
-        //    owner: args.owner(),
-        //    allow_undelegation: args.allow_undelegation(),
-        //    state_update,
-        //},
-    )
+    // SAFETY: This instruction holds no account-data references. The shared
+    // implementation authenticates the canonical state PDA before borrowing
+    // any other account data, and the state account is not passed to CPI.
+    unsafe {
+        apply_commit_finalize_with_unchecked_state(
+            current_validator,
+            delegated_account,
+            delegation_state,
+            delegation_cluster,
+            input,
+            //CommitFinalizeInput {
+            //    commit_seq: args.commit_seq(),
+            //    lamports: args.lamports(),
+            //    owner: args.owner(),
+            //    allow_undelegation: args.allow_undelegation(),
+            //    state_update,
+            //},
+        )
+    }
 }

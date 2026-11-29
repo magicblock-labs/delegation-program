@@ -12,6 +12,7 @@ use pinocchio::{
 };
 use pinocchio_system::instructions as system;
 use wheels::{
+    layout::{LayoutStorageMut, LayoutStorageMutUnchecked, LayoutWriteGuard},
     require, require_eq, require_eq_keys, require_ge, require_signer,
 };
 
@@ -41,6 +42,54 @@ pub(crate) struct CommitFinalizeInput<'a> {
     pub(crate) state_update: CommitStateUpdate<'a>,
 }
 
+#[inline(always)]
+pub(crate) fn apply_commit_finalize(
+    current_validator: &AccountView,
+    delegated_account: &AccountView,
+    delegation_state: &AccountView,
+    delegation_cluster: &AccountView,
+    input: CommitFinalizeInput<'_>,
+) -> ProgramResult {
+    require_signer!(current_validator);
+    let state_data = LayoutStorageMut::borrow_data_mut(delegation_state)?;
+    apply_commit_finalize_with_state_data(
+        current_validator,
+        delegated_account,
+        delegation_state,
+        delegation_cluster,
+        state_data,
+        input,
+    )
+}
+
+/// Applies CommitFinalize without runtime borrow tracking for DelegationState.
+///
+/// # Safety
+///
+/// No other reference to the state account's data may overlap this call.
+#[inline(always)]
+pub(crate) unsafe fn apply_commit_finalize_with_unchecked_state(
+    current_validator: &AccountView,
+    delegated_account: &AccountView,
+    delegation_state: &AccountView,
+    delegation_cluster: &AccountView,
+    input: CommitFinalizeInput<'_>,
+) -> ProgramResult {
+    require_signer!(current_validator);
+    // SAFETY: this function forwards its documented requirements.
+    let state_data = unsafe {
+        LayoutStorageMutUnchecked::borrow_data_mut_unchecked(delegation_state)
+    };
+    apply_commit_finalize_with_state_data(
+        current_validator,
+        delegated_account,
+        delegation_state,
+        delegation_cluster,
+        state_data,
+        input,
+    )
+}
+
 ///
 /// CHECKPOINT: The following checks are deliberately omitted:
 ///
@@ -66,28 +115,29 @@ pub(crate) struct CommitFinalizeInput<'a> {
 /// here must not be assumed safe to omit.
 ///
 #[inline(always)]
-pub(crate) fn apply_commit_finalize(
+fn apply_commit_finalize_with_state_data<StateData>(
     current_validator: &AccountView,
     delegated_account: &AccountView,
     delegation_state: &AccountView,
     delegation_cluster: &AccountView,
+    state_data: StateData,
     input: CommitFinalizeInput<'_>,
-) -> ProgramResult {
+) -> ProgramResult
+where
+    StateData: LayoutWriteGuard,
+{
     // return: 201 CU
 
     //if delegation_state.data_len() < 100000 {
     //    return Ok(());
     //}
 
-    require_signer!(current_validator);
-
     require_ge!(
-        delegation_state.data_len(),
+        state_data.len(),
         DelegationState::MIN_DATA_LEN,
         ProgramError::InvalidAccountData
     );
-    let state_bump =
-        [delegation_state.try_borrow()?[DelegationState::OFFSETS[1]]];
+    let state_bump = [state_data[DelegationState::OFFSETS[1]]];
 
     // This is the cross-cluster security boundary. Without it, one cluster's
     // validator could pass a DLP-owned account containing forged DelegationState
@@ -110,10 +160,14 @@ pub(crate) fn apply_commit_finalize(
         );
     }
 
-    // SAFETY: The unique state PDA and its minimum layout size were authenticated
-    // above. Delegate initializes this layout, and later instructions preserve it.
-    let mut state =
-        unsafe { DelegationState::decode_mut_unchecked(delegation_state)? };
+    // SAFETY: The checked guard contains the complete fixed prefix, and the
+    // canonical PDA was authenticated above. Delegate initializes the complete
+    // layout, and later instructions preserve it.
+    let mut state = unsafe {
+        DelegationState::decode_mut_from_guard_unchecked::<AccountView, _>(
+            state_data,
+        )
+    };
 
     let (previous_lamports, next_undelegation_requester) = {
         let state = state.as_view();
