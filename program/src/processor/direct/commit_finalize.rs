@@ -47,44 +47,13 @@ pub fn process_commit_finalize(
         _ => return Err(ProgramError::InvalidInstructionData),
     };
 
-    // return: 162 CU
-
-    const BRANCH: u32 = 1;
-
-    let input = if BRANCH == 1 {
-        // cu: 201
-        CommitFinalizeInput {
-            commit_seq: args.commit_seq(),
-            lamports: args.lamports(),
-            owner: args.owner(),
-            allow_undelegation: args.allow_undelegation(),
-            state_update,
-        }
-    } else if BRANCH == 2 {
-        // cu: 163
-        CommitFinalizeInput {
-            commit_seq: args.commit_seq_x(),
-            lamports: args.lamports_x(),
-            owner: args.owner_x(),
-            allow_undelegation: args.allow_undelegation_x(),
-            state_update,
-        }
-    } else {
-        // 162
-        CommitFinalizeInput {
-            commit_seq: 0,
-            lamports: 0,
-            owner: &crate::ID,
-            allow_undelegation: false,
-            state_update,
-        }
+    let input = CommitFinalizeInput {
+        commit_seq: args.commit_seq(),
+        lamports: args.lamports(),
+        owner: args.owner(),
+        allow_undelegation: args.allow_undelegation(),
+        state_update,
     };
-
-    // return: if (201 CU) vs else (162 CU)
-
-    //if delegation_state.data_len() < 100000 {
-    //    return Ok(());
-    //}
 
     // SAFETY: This instruction holds no account-data references. The shared
     // implementation authenticates the canonical state PDA before borrowing
@@ -96,13 +65,6 @@ pub fn process_commit_finalize(
             delegation_state,
             delegation_cluster,
             input,
-            //CommitFinalizeInput {
-            //    commit_seq: args.commit_seq(),
-            //    lamports: args.lamports(),
-            //    owner: args.owner(),
-            //    allow_undelegation: args.allow_undelegation(),
-            //    state_update,
-            //},
         )
     }
 }
