@@ -1,7 +1,8 @@
 use solana_program::entrypoint;
 
 use crate::{
-    error::DlpError, fast_process_instruction, slow_process_instruction,
+    dpi::DlpV2Instruction, error::DlpError, fast_process_instruction,
+    processor, slow_process_instruction,
 };
 
 entrypoint::custom_heap_default!();
@@ -20,12 +21,36 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
     let (program_id, count, data) = pinocchio::entrypoint::deserialize::<
         { pinocchio::MAX_TX_ACCOUNTS },
     >(input, &mut accounts);
+    let accounts = core::slice::from_raw_parts(accounts.as_ptr() as _, count);
 
-    match fast_process_instruction(
-        program_id,
-        core::slice::from_raw_parts(accounts.as_ptr() as _, count),
-        data,
-    ) {
+    if *data.get_unchecked(0) == DlpV2Instruction::CommitFinalize as u8 {
+        return match processor::process_commit_finalize(
+            accounts,
+            data.get_unchecked(1..),
+        ) {
+            Ok(()) => pinocchio::SUCCESS,
+            Err(error) => {
+                pinocchio_log::log!(
+                    "fast_process_instruction: {}",
+                    error.to_str::<DlpError>()
+                );
+                error.into()
+            }
+        };
+    }
+
+    cold_dispatch(input, program_id, accounts, data)
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn cold_dispatch(
+    input: *mut u8,
+    program_id: &pinocchio::Address,
+    accounts: &[pinocchio::AccountView],
+    data: &[u8],
+) -> u64 {
+    match fast_process_instruction(program_id, accounts, data) {
         Some(Ok(())) => pinocchio::SUCCESS,
         Some(Err(error)) => {
             pinocchio_log::log!(
