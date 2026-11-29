@@ -37,7 +37,6 @@ impl CommitStateUpdate<'_> {
 pub(crate) struct CommitFinalizeInput<'a> {
     pub(crate) commit_seq: u32,
     pub(crate) lamports: u64,
-    pub(crate) owner: &'a dpi::compat::Pubkey,
     pub(crate) allow_undelegation: bool,
     pub(crate) state_update: CommitStateUpdate<'a>,
 }
@@ -172,11 +171,6 @@ where
     let (previous_lamports, next_undelegation_requester) = {
         let state = state.as_view();
         validate_commit_state(delegation_cluster, &state, input.commit_seq)?;
-        require_eq_keys!(
-            state.original_owner(),
-            input.owner,
-            ProgramError::InvalidAccountData
-        );
         let next_undelegation_requester = match state.undelegation_requester() {
             value if value == UndelegationRequester::None.value() => {
                 if input.allow_undelegation {

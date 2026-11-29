@@ -68,7 +68,6 @@ pub fn process_commit_finalize_from_buffer(
         CommitFinalizeInput {
             commit_seq: args.commit_seq(),
             lamports: args.lamports(),
-            owner: args.owner(),
             allow_undelegation: args.allow_undelegation(),
             state_update,
         },

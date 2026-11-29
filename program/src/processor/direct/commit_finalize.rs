@@ -16,7 +16,7 @@ use crate::processor::internal::{
 /// 2: `[writable]`         DelegationState PDA
 /// 3: `[]`                 DelegationCluster PDA
 /// 4: `[]`                 system program, required by system CPI
-#[inline(never)]
+#[inline(always)]
 pub fn process_commit_finalize(
     accounts: &[AccountView],
     data: &[u8],
@@ -47,13 +47,16 @@ pub fn process_commit_finalize(
         _ => return Err(ProgramError::InvalidInstructionData),
     };
 
+    // return: 162 CU
+
     let input = CommitFinalizeInput {
         commit_seq: args.commit_seq(),
         lamports: args.lamports(),
-        owner: args.owner(),
         allow_undelegation: args.allow_undelegation(),
         state_update,
     };
+
+    // return: 201 CU
 
     // SAFETY: This instruction holds no account-data references. The shared
     // implementation authenticates the canonical state PDA before borrowing
