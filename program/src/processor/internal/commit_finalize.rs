@@ -5,10 +5,10 @@ use dpi::{
     UndelegationRequester,
 };
 use pinocchio::{
-    address::{address_eq, PDA_MARKER},
+    address::PDA_MARKER,
     error::ProgramError,
     sysvars::{rent::Rent, Sysvar},
-    AccountView, ProgramResult,
+    AccountView, Address, ProgramResult,
 };
 use pinocchio_system::instructions as system;
 use wheels::{
@@ -92,7 +92,16 @@ pub(crate) unsafe fn apply_commit_finalize(
         DelegationState::MIN_DATA_LEN,
         ProgramError::InvalidAccountData
     );
-    let state_bump = [state_data[DelegationState::OFFSETS[1]]];
+
+    // Note that the bump must be read directly before creating the unchecked
+    // DelegationState view: it authenticates the state PDA, while creating the
+    // view requires the complete record to already be trusted as valid. Do not
+    // replace this read with `state.bump()`.
+    //
+    // SAFETY: The length check above covers the complete fixed prefix, which
+    // contains the bump offset.
+    let state_bump =
+        unsafe { [*state_data.get_unchecked(DelegationState::OFFSET_BUMP)] };
 
     // This is the cross-cluster security boundary. Without it, one cluster's
     // validator could pass a DLP-owned account containing forged DelegationState
@@ -106,11 +115,13 @@ pub(crate) unsafe fn apply_commit_finalize(
             PDA_MARKER,
         ])
         .to_bytes();
-        require!(
-            address_eq(
-                delegation_state.address(),
-                &expected_state_address.into()
-            ),
+        // SAFETY: Address is transparent over [u8; 32].
+        let expected_state_address =
+            unsafe { &*expected_state_address.as_ptr().cast::<Address>() };
+
+        require_eq_keys!(
+            delegation_state.address(),
+            expected_state_address,
             ProgramError::InvalidSeeds
         );
     }
