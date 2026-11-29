@@ -5,7 +5,7 @@ use wheels::variable_offset_layout;
 use crate::compat::Pubkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[variable_offset_layout(buffer_offset = 1)]
+#[variable_offset_layout(buffer_offset = any)]
 pub struct CommitFinalizeArgs {
     /// Next commit sequence number for this delegated account.
     pub commit_seq: u32,
@@ -22,11 +22,8 @@ pub struct CommitFinalizeArgs {
     /// Stored as `CommitPayloadKind::value()`.
     pub payload_kind: u8,
 
-    /// Keeps the inline payload four-byte aligned for zero-copy diff decoding.
-    pub payload_alignment_padding: u8,
-
     /// Complete account data or an encoded diff, according to `payload_kind`.
-    #[flexible = 4]
+    #[remainder]
     pub payload: Vec<u8>,
 }
 
@@ -92,6 +89,6 @@ where
 
     #[inline(always)]
     pub fn payload_x(&self) -> &'a [u8] {
-        unsafe { self.bytes.get_unchecked(51..) }
+        unsafe { self.bytes.get_unchecked(46..) }
     }
 }

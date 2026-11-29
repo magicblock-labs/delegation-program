@@ -52,7 +52,6 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
             owner: context.original_owner,
             allow_undelegation: false,
             payload_kind: CommitPayloadKind::FullData.value(),
-            payload_alignment_padding: 0,
             payload: FULL_DATA.to_vec(),
         },
     )
@@ -94,7 +93,6 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
             owner: context.original_owner,
             allow_undelegation: true,
             payload_kind: CommitPayloadKind::Diff.value(),
-            payload_alignment_padding: 0,
             payload: compute_diff(FULL_DATA, changed_data).to_vec(),
         },
     )
@@ -140,7 +138,6 @@ async fn test_commit_finalize_steady_state_perf() {
             owner: context.original_owner,
             allow_undelegation: false,
             payload_kind: CommitPayloadKind::FullData.value(),
-            payload_alignment_padding: 0,
             payload: committed_data.clone(),
         },
     )
@@ -336,7 +333,6 @@ fn full_data_args(
         owner: context.original_owner,
         allow_undelegation: false,
         payload_kind: CommitPayloadKind::FullData.value(),
-        payload_alignment_padding: 0,
         payload: FULL_DATA.to_vec(),
     }
 }
