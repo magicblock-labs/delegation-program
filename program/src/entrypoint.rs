@@ -29,13 +29,7 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
             data.get_unchecked(1..),
         ) {
             Ok(()) => pinocchio::SUCCESS,
-            Err(error) => {
-                pinocchio_log::log!(
-                    "fast_process_instruction: {}",
-                    error.to_str::<DlpError>()
-                );
-                error.into()
-            }
+            Err(error) => fast_process_error(error),
         };
     }
 
@@ -52,17 +46,21 @@ unsafe fn cold_dispatch(
 ) -> u64 {
     match fast_process_instruction(program_id, accounts, data) {
         Some(Ok(())) => pinocchio::SUCCESS,
-        Some(Err(error)) => {
-            pinocchio_log::log!(
-                "fast_process_instruction: {}",
-                error.to_str::<DlpError>()
-            );
-            error.into()
-        }
+        Some(Err(error)) => fast_process_error(error),
 
         // Fallback to the slow path that does not use pinocchio SDK.
         None => slow_entrypoint(input),
     }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_process_error(error: pinocchio::error::ProgramError) -> u64 {
+    pinocchio_log::log!(
+        "fast_process_instruction: {}",
+        error.to_str::<DlpError>()
+    );
+    error.into()
 }
 
 /// # Safety
