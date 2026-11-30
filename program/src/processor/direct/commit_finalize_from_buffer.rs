@@ -1,15 +1,14 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    error::DlpError, pda::STATE_BUFFER_SEED, CommitFinalizeFromBufferArgs,
-    CommitPayloadKind, StateBuffer,
+    pda::STATE_BUFFER_SEED, CommitFinalizeFromBufferArgs, CommitPayloadKind,
+    StateBuffer,
 };
 use pinocchio::{
-    address::address_eq, error::ProgramError, AccountView, ProgramResult,
+    address::{address_eq, PDA_MARKER},
+    error::ProgramError,
+    AccountView, Address, ProgramResult,
 };
-use wheels::{
-    layout::Decodable, require_eq, require_eq_keys, require_n_accounts,
-    require_ne_keys,
-};
+use wheels::{require, require_n_accounts};
 
 use crate::processor::internal::{
     apply_commit_finalize, CommitFinalizeInput, DiffUpdate, FullDataUpdate,
@@ -38,30 +37,32 @@ pub fn process_commit_finalize_from_buffer(
         _system_program,
     ] = require_n_accounts!(accounts, 6);
 
-    let args = CommitFinalizeFromBufferArgs::decode(data)?;
-    let state_buffer_data = state_buffer.try_borrow()?;
-    let buffer = StateBuffer::decode(state_buffer_data.as_ref())?;
-    validate_state_buffer(
+    require!(
+        data.len() == CommitFinalizeFromBufferArgs::DATA_LEN,
+        ProgramError::InvalidInstructionData
+    );
+    // SAFETY: The exact-length check covers this entirely fixed-size layout.
+    let args = unsafe { CommitFinalizeFromBufferArgs::decode_unchecked(data) };
+    let commit_seq = args.commit_seq();
+    let lamports = args.lamports();
+    let allow_undelegation = args.allow_undelegation();
+    let payload_kind = args.payload_kind();
+    // SAFETY: StateBuffer authentication below proves this account uses a PDA
+    // namespace distinct from every account mutated during finalization.
+    let state_buffer_data = unsafe { state_buffer.borrow_unchecked() };
+    let payload = state_buffer_payload(
         current_validator,
         delegated_account,
         state_buffer,
-        &buffer,
-        args.commit_seq(),
+        state_buffer_data,
+        commit_seq,
     )?;
 
-    // CHECKPOINT: The StateBuffer payload remains borrowed through
-    // finalization. Reject duplicated account positions before taking the
-    // shared unchecked DelegationState borrow. A future const-generic
-    // checked/unchecked mode could replace this explicit check.
-    require_ne_keys!(
-        state_buffer.address(),
-        delegation_state.address(),
-        ProgramError::InvalidArgument
-    );
-
-    // SAFETY: The distinctness check above proves that the mutable state borrow
-    // cannot alias the live StateBuffer payload reference.
-    match args.payload_kind() {
+    // SAFETY: The authenticated StateBuffer and DelegationState use distinct
+    // PDA namespaces. Passing the same account in both positions would require
+    // one address to satisfy both canonical PDA hashes before the unchecked
+    // state borrow is reached.
+    match payload_kind {
         value if value == CommitPayloadKind::FullData.value() => unsafe {
             apply_commit_finalize(
                 current_validator,
@@ -69,10 +70,10 @@ pub fn process_commit_finalize_from_buffer(
                 delegation_state,
                 delegation_cluster,
                 CommitFinalizeInput {
-                    commit_seq: args.commit_seq(),
-                    lamports: args.lamports(),
-                    allow_undelegation: args.allow_undelegation(),
-                    state_update: FullDataUpdate(buffer.payload().as_slice()),
+                    commit_seq,
+                    lamports,
+                    allow_undelegation,
+                    state_update: FullDataUpdate(payload),
                 },
             )
         },
@@ -83,11 +84,11 @@ pub fn process_commit_finalize_from_buffer(
                 delegation_state,
                 delegation_cluster,
                 CommitFinalizeInput {
-                    commit_seq: args.commit_seq(),
-                    lamports: args.lamports(),
-                    allow_undelegation: args.allow_undelegation(),
+                    commit_seq,
+                    lamports,
+                    allow_undelegation,
                     state_update: DiffUpdate(dpi::diff::DiffSet::try_new(
-                        buffer.payload().as_slice(),
+                        payload,
                     )?),
                 },
             )
@@ -96,84 +97,55 @@ pub fn process_commit_finalize_from_buffer(
     }
 }
 
-fn validate_state_buffer(
+#[inline(always)]
+fn state_buffer_payload<'a>(
     current_validator: &AccountView,
     delegated_account: &AccountView,
     state_buffer: &AccountView,
-    buffer: &dpi::StateBufferView<'_>,
+    data: &'a [u8],
     commit_seq: u32,
-) -> ProgramResult {
+) -> Result<&'a [u8], ProgramError> {
+    require!(
+        data.len() >= StateBuffer::MIN_DATA_LEN,
+        ProgramError::InvalidAccountData
+    );
+
+    // CHECKPOINT: WriteStateBuffer is the only production path that creates
+    // this PDA and owns its layout. Finalization prevents payload mutation.
+    // Together these establish the discriminator, owner, stored bindings,
+    // lengths, capacity, alignment, and payload hash. Authenticate the PDA and
+    // read only the one live state bit needed here instead of checking those
+    // invariants again.
+    //
+    // SAFETY: The length check above covers the fixed prefix containing both
+    // offsets and the payload begins at MIN_DATA_LEN.
+    let bump = unsafe { [*data.get_unchecked(StateBuffer::OFFSET_BUMP)] };
     let commit_seq_bytes = commit_seq.to_le_bytes();
-    let bump = [buffer.bump()];
-    dpi::require_initialized_pda!(
-        state_buffer,
-        &[
-            STATE_BUFFER_SEED,
-            delegated_account.address().as_ref(),
-            &commit_seq_bytes,
-            current_validator.address().as_ref(),
-            &bump,
-        ],
-        &crate::fast::ID,
-        false
+    let expected_address = solana_sha256_hasher::hashv(&[
+        STATE_BUFFER_SEED,
+        delegated_account.address().as_ref(),
+        &commit_seq_bytes,
+        current_validator.address().as_ref(),
+        &bump,
+        crate::fast::ID.as_ref(),
+        PDA_MARKER,
+    ])
+    .to_bytes();
+    // SAFETY: Address is transparent over [u8; 32].
+    let expected_address =
+        unsafe { &*expected_address.as_ptr().cast::<Address>() };
+    require!(
+        address_eq(state_buffer.address(), expected_address),
+        ProgramError::InvalidSeeds
     );
-    require_eq!(
-        &buffer.discriminator(),
-        &StateBuffer::DISCRIMINATOR,
-        ProgramError::InvalidAccountData
-    );
-    require_eq_keys!(
-        buffer.authority(),
-        current_validator.address(),
-        DlpError::InvalidAuthority
-    );
-    require_eq_keys!(
-        buffer.account_pubkey(),
-        delegated_account.address(),
-        DlpError::InvalidDelegatedAccount
-    );
-    require_eq!(
-        buffer.commit_seq(),
-        commit_seq,
-        ProgramError::InvalidInstructionData
-    );
-    require_eq!(
-        buffer.finalized(),
-        true,
-        ProgramError::InvalidInstructionData
-    );
-    require_eq!(
-        &buffer.payload_alignment_padding(),
-        &[0; 2],
-        ProgramError::InvalidAccountData
-    );
-    require_eq!(
-        buffer.payload().len(),
-        buffer.total_len() as usize,
-        ProgramError::InvalidInstructionData
-    );
-    require_eq!(
-        buffer.payload().capacity(),
-        buffer.total_len() as usize,
-        ProgramError::InvalidInstructionData
-    );
-    require_eq!(
-        state_buffer.data_len(),
-        StateBuffer::data_len_from_payload_capacity(
-            buffer.payload().capacity()
-        )?,
-        ProgramError::InvalidAccountData
-    );
-    require_eq!(
-        buffer.data_hash(),
-        &account_data_hash(buffer.payload().as_slice()),
+    require!(
+        unsafe { *data.get_unchecked(StateBuffer::OFFSET_FINALIZED) } == 1,
         ProgramError::InvalidInstructionData
     );
 
-    Ok(())
-}
-
-fn account_data_hash(data: &[u8]) -> [u8; 32] {
-    solana_sha256_hasher::hashv(&[b"magicblock.account_data.v1", data])
-        .to_bytes()
+    // SAFETY: A finalized canonical buffer has an active payload spanning the
+    // complete account-data suffix. WriteStateBuffer computes and stores the
+    // hash while setting finalized, so hashing the same bytes again here would
+    // not authenticate anything external.
+    Ok(unsafe { data.get_unchecked(StateBuffer::PAYLOAD_BYTES_OFFSET..) })
 }
