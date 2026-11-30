@@ -8,7 +8,7 @@ use super::{
 
 /// Computes the encoded changed segments between two account-data buffers.
 ///
-/// The returned buffer is aligned for `DiffSet` zero-copy decoding.
+/// `DiffSet` can decode the returned bytes from any address.
 pub fn compute_diff(original: &[u8], changed: &[u8]) -> AlignedVec {
     let mut diffs: Vec<(usize, &[u8])> = Vec::new();
     let min_len = min(original.len(), changed.len());
@@ -73,5 +73,31 @@ mod tests {
 
         assert_eq!(parsed.changed_len(), changed.len());
         assert_eq!(parsed.segments_count(), 3);
+    }
+
+    #[test]
+    fn parses_diff_from_an_unaligned_address() {
+        let original = [0, 1, 2, 3, 4];
+        let changed = [0, 9, 2, 8, 4, 7];
+        let diff = compute_diff(&original, &changed);
+        let mut storage = vec![0];
+        storage.extend_from_slice(&diff);
+        let unaligned = &storage[1..];
+
+        assert_ne!(
+            unaligned
+                .as_ptr()
+                .align_offset(core::mem::align_of::<u32>()),
+            0
+        );
+
+        let parsed = DiffSet::try_new(unaligned).unwrap();
+        let first_offset_in_data = parsed.offset_pairs()[0].offset_in_data;
+        let segments = parsed.iter().collect::<Result<Vec<_>, _>>().unwrap();
+
+        assert_eq!(parsed.changed_len(), changed.len());
+        assert_eq!(parsed.offset_pairs().len(), 3);
+        assert_eq!(first_offset_in_data, 1);
+        assert_eq!(segments.len(), 3);
     }
 }
