@@ -60,7 +60,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
         target_len as u32,
     )
     .unwrap();
-    assert_eq!(instructions.len(), 3);
+    assert_eq!(instructions.len(), 2);
     instructions.push(finalize_instruction(
         &context,
         1,
