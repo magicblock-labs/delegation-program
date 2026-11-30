@@ -1,22 +1,25 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
-    pda::{
-        DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED, UNDELEGATE_BUFFER_SEED,
-    },
+    pda::{DELEGATION_STATE_SEED, UNDELEGATE_BUFFER_SEED},
     DelegationCluster, DelegationState, UndelegateArgs, UndelegationRequester,
 };
 use pinocchio::{
-    address::address_eq, error::ProgramError, AccountView, ProgramResult,
+    address::{Address, PDA_MARKER},
+    error::ProgramError,
+    AccountView, ProgramResult,
 };
 use wheels::{
-    layout::Decodable, require, require_eq, require_eq_keys, require_ge,
+    layout::Decodable, require, require_eq_keys, require_ge,
     require_n_accounts, require_owned_by, require_signer,
 };
 
 use crate::{
     legacy::processor::fast::utils::pda::close_pda,
-    processor::internal::{owner_callback_data, return_account_to_owner},
+    processor::internal::{
+        return_account_to_owner, write_owner_callback_data,
+        MAX_OWNER_CALLBACK_DATA_LEN,
+    },
     requires::{require_uninitialized_account, StandardCtx},
 };
 
@@ -45,6 +48,7 @@ pub fn process_undelegate(
     require!(delegated_account.is_writable(), ProgramError::Immutable);
     require!(delegation_rent_payer.is_writable(), ProgramError::Immutable);
     require_eq_keys!(
+        @no_key_logs;
         system_program.address(),
         &pinocchio_system::ID,
         ProgramError::IncorrectProgramId
@@ -57,40 +61,60 @@ pub fn process_undelegate(
         DlpError::AccountDataTooLargeForUndelegation
     );
 
-    let state_data = delegation_state.try_borrow()?;
-    let state = DelegationState::decode(state_data.as_ref())?;
-    let state_bump = [state.bump()];
-    dpi::require_initialized_pda!(
-        delegation_state,
-        &[
+    // SAFETY: No account-data reference is alive yet. The canonical state
+    // address authenticated below makes it distinct from the delegated account
+    // and undelegation buffer, and its stored cluster binding makes it distinct
+    // from the cluster read later.
+    let state_data = unsafe { delegation_state.borrow_unchecked() };
+    require_ge!(
+        state_data.len(),
+        DelegationState::MIN_DATA_LEN,
+        ProgramError::InvalidAccountData
+    );
+    // SAFETY: The length check covers the fixed prefix containing the bump.
+    // Read it before trusting the unchecked view authenticated below.
+    let state_bump =
+        unsafe { [*state_data.get_unchecked(DelegationState::OFFSET_BUMP)] };
+    {
+        let expected_state_address = solana_sha256_hasher::hashv(&[
             DELEGATION_STATE_SEED,
             delegated_account.address().as_ref(),
             &state_bump,
-        ],
-        &crate::fast::ID,
-        true
-    );
-    require_eq!(
-        &state.discriminator(),
-        &DelegationState::DISCRIMINATOR,
-        ProgramError::InvalidAccountData
-    );
+            crate::fast::ID.as_ref(),
+            PDA_MARKER,
+        ])
+        .to_bytes();
+        // SAFETY: Address is transparent over [u8; 32].
+        let expected_state_address =
+            unsafe { &*expected_state_address.as_ptr().cast::<Address>() };
+        require_eq_keys!(
+            @no_key_logs;
+            delegation_state.address(),
+            expected_state_address,
+            ProgramError::InvalidSeeds
+        );
+    }
+    require_owned_by!(delegation_state, &crate::fast::ID);
+    require!(delegation_state.is_writable(), ProgramError::Immutable);
+    // SAFETY: The authenticated PDA's fixed namespace proves the account type,
+    // and its delegated-account seed proves the serialized account binding.
+    // Delegate initializes the full layout and later instructions preserve it.
+    // `write_owner_callback_data` validates the variable seed tail before use.
+    let state = unsafe { DelegationState::decode_unchecked(state_data) };
     require_eq_keys!(
-        state.delegated_account(),
-        delegated_account.address(),
-        DlpError::InvalidDelegatedAccount
-    );
-    require_eq_keys!(
+        @no_key_logs;
         state.delegation_cluster(),
         delegation_cluster.address(),
         ProgramError::InvalidAccountData
     );
     require_eq_keys!(
+        @no_key_logs;
         state.original_owner(),
         owner_program.address(),
         ProgramError::InvalidAccountOwner
     );
     require_eq_keys!(
+        @no_key_logs;
         state.rent_payer(),
         delegation_rent_payer.address(),
         DlpError::InvalidReimbursementAddressForDelegationRent
@@ -110,45 +134,59 @@ pub fn process_undelegate(
         }
         _ => return Err(ProgramError::InvalidAccountData),
     }
-    let callback_data = owner_callback_data(&state)?;
-    drop(state_data);
+    let mut callback_data =
+        core::mem::MaybeUninit::<[u8; MAX_OWNER_CALLBACK_DATA_LEN]>::uninit();
+    // SAFETY: The authenticated state was initialized by Delegate, which caps
+    // the seed count and every seed length. The destination provides the full
+    // maximum callback size required by the unchecked encoder.
+    let callback_data_len = unsafe {
+        write_owner_callback_data(
+            &state,
+            callback_data.as_mut_ptr().cast::<u8>(),
+        )?
+    };
 
-    let cluster_data = delegation_cluster.try_borrow()?;
-    let cluster = DelegationCluster::decode(cluster_data.as_ref())?;
-    let cluster_bump = [cluster.bump()];
-    dpi::require_initialized_pda!(
-        delegation_cluster,
-        &[
-            DELEGATION_CLUSTER_SEED,
-            cluster.cluster_id().as_ref(),
-            &cluster_bump,
-        ],
-        &crate::fast::ID,
-        false
-    );
-    require_eq!(
-        &cluster.discriminator(),
-        &DelegationCluster::DISCRIMINATOR,
+    // SAFETY: The authenticated state binds a cluster distinct from itself, and
+    // only immutable cluster data is accessed before this slice expires.
+    let cluster_data = unsafe { delegation_cluster.borrow_unchecked() };
+    require_ge!(
+        cluster_data.len(),
+        DelegationCluster::MIN_DATA_LEN,
         ProgramError::InvalidAccountData
     );
+    // SAFETY: The canonical DelegationState binds the exact cluster that
+    // Delegate fully validated, clusters are not closeable, and the fixed
+    // prefix is complete. Deriving the cluster PDA again would only repeat a
+    // 1,500-CU check. This is independent of whether the cluster uses Direct or
+    // fraud-proofs settlement.
+    let cluster = unsafe { DelegationCluster::decode_unchecked(cluster_data) };
     require_eq_keys!(
+        @no_key_logs;
         cluster.current_validator(),
         current_validator.address(),
         DlpError::InvalidAuthority
     );
-    drop(cluster_data);
-
     let undelegate_buffer_bump = [args.undelegate_buffer_bump()];
-    dpi::require_pda!(
-        undelegate_buffer,
-        &[
+    {
+        let expected_buffer_address = solana_sha256_hasher::hashv(&[
             UNDELEGATE_BUFFER_SEED,
             delegated_account.address().as_ref(),
             &undelegate_buffer_bump,
-        ],
-        &crate::fast::ID,
-        true
-    );
+            crate::fast::ID.as_ref(),
+            PDA_MARKER,
+        ])
+        .to_bytes();
+        // SAFETY: Address is transparent over [u8; 32].
+        let expected_buffer_address =
+            unsafe { &*expected_buffer_address.as_ptr().cast::<Address>() };
+        require_eq_keys!(
+            @no_key_logs;
+            undelegate_buffer.address(),
+            expected_buffer_address,
+            ProgramError::InvalidSeeds
+        );
+    }
+    require!(undelegate_buffer.is_writable(), ProgramError::Immutable);
     require_uninitialized_account(
         undelegate_buffer,
         true,
@@ -165,7 +203,13 @@ pub fn process_undelegate(
         undelegate_buffer,
         system_program,
         args.undelegate_buffer_bump(),
-        &callback_data,
+        // SAFETY: The encoder initialized exactly this prefix.
+        unsafe {
+            core::slice::from_raw_parts(
+                callback_data.as_ptr().cast::<u8>(),
+                callback_data_len,
+            )
+        },
     )?;
     close_pda(delegation_state, delegation_rent_payer)
 }

@@ -1,5 +1,8 @@
 use delegation_program_interface as dpi;
-use dpi::{consts::EXTERNAL_UNDELEGATE_DISCRIMINATOR, UNDELEGATE_BUFFER_SEED};
+use dpi::{
+    consts::EXTERNAL_UNDELEGATE_DISCRIMINATOR, DelegationState,
+    UNDELEGATE_BUFFER_SEED,
+};
 use pinocchio::{
     cpi::{invoke_signed, Seed, Signer},
     error::ProgramError,
@@ -13,6 +16,12 @@ use crate::{
     },
     require_eq_keys,
 };
+
+pub(crate) const MAX_OWNER_CALLBACK_DATA_LEN: usize =
+    EXTERNAL_UNDELEGATE_DISCRIMINATOR.len()
+        + core::mem::size_of::<u32>()
+        + DelegationState::MAX_SEEDS
+            * (core::mem::size_of::<u32>() + DelegationState::MAX_SEED_LEN);
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn return_account_to_owner(
@@ -49,10 +58,14 @@ pub(crate) fn return_account_to_owner(
         payer,
     )?;
 
-    undelegate_buffer
-        .try_borrow_mut()?
-        .copy_from_slice(delegated_account.try_borrow()?.as_ref());
-    delegated_account.try_borrow_mut()?.fill(0);
+    // SAFETY: The caller authenticates the canonical undelegation-buffer PDA,
+    // whose fixed namespace makes it distinct from the delegated account.
+    unsafe {
+        undelegate_buffer
+            .borrow_unchecked_mut()
+            .copy_from_slice(delegated_account.borrow_unchecked());
+        delegated_account.borrow_unchecked_mut().fill(0);
+    }
     unsafe {
         delegated_account.assign(owner_program.address());
     }
@@ -81,6 +94,7 @@ pub(crate) fn return_account_to_owner(
     )?;
 
     require_eq_keys!(
+        @no_key_logs;
         unsafe { delegated_account.owner() },
         owner_program.address(),
         ProgramError::InvalidAccountOwner
@@ -90,42 +104,67 @@ pub(crate) fn return_account_to_owner(
             dpi::error::DlpError::InvalidValidatorBalanceAfterCPI.into()
         );
     }
-    if delegated_account.try_borrow()?.as_ref()
-        != undelegate_buffer.try_borrow()?.as_ref()
-    {
+    // SAFETY: The same distinct-account proof applies after CPI, and only
+    // immutable slices are held for this comparison.
+    if unsafe {
+        delegated_account.borrow_unchecked()
+            != undelegate_buffer.borrow_unchecked()
+    } {
         return Err(dpi::error::DlpError::InvalidAccountDataAfterCPI.into());
     }
 
     close_pda(undelegate_buffer, payer)
 }
 
-pub(crate) fn owner_callback_data(
+/// Writes the owner-program callback data without allocating.
+///
+/// # Safety
+///
+/// `state` must be an authenticated DelegationState initialized by Delegate,
+/// and `output` must point to MAX_OWNER_CALLBACK_DATA_LEN writable bytes.
+pub(crate) unsafe fn write_owner_callback_data(
     state: &dpi::DelegationStateView<'_>,
-) -> Result<Vec<u8>, ProgramError> {
+    output: *mut u8,
+) -> Result<usize, ProgramError> {
     let seeds = state
         .seeds()
         .map_err(|_| ProgramError::InvalidAccountData)?;
-    let capacity = EXTERNAL_UNDELEGATE_DISCRIMINATOR
-        .len()
-        .checked_add(4)
-        .and_then(|len| len.checked_add(state.encoded_seeds().len()))
-        .and_then(|len| len.checked_add(seeds.len().saturating_mul(3)))
-        .ok_or(dpi::error::DlpError::Overflow)?;
-    let mut data = Vec::with_capacity(capacity);
-    data.extend_from_slice(&EXTERNAL_UNDELEGATE_DISCRIMINATOR);
-    data.extend_from_slice(
-        &u32::try_from(seeds.len())
-            .map_err(|_| dpi::error::DlpError::Overflow)?
-            .to_le_bytes(),
-    );
-    for seed in seeds.iter() {
-        data.extend_from_slice(
-            &u32::try_from(seed.value().len())
-                .map_err(|_| dpi::error::DlpError::Overflow)?
-                .to_le_bytes(),
+    let mut len = 0;
+    unsafe {
+        append_callback_data(
+            output,
+            &mut len,
+            &EXTERNAL_UNDELEGATE_DISCRIMINATOR,
         );
-        data.extend_from_slice(seed.value());
+        append_callback_data(
+            output,
+            &mut len,
+            &(seeds.len() as u32).to_le_bytes(),
+        );
+    }
+    for seed in seeds.iter() {
+        unsafe {
+            append_callback_data(
+                output,
+                &mut len,
+                &(seed.value().len() as u32).to_le_bytes(),
+            );
+            append_callback_data(output, &mut len, seed.value());
+        }
     }
 
-    Ok(data)
+    Ok(len)
+}
+
+#[inline(always)]
+unsafe fn append_callback_data(output: *mut u8, len: &mut usize, value: &[u8]) {
+    // SAFETY: The caller guarantees enough remaining destination bytes.
+    unsafe {
+        core::ptr::copy_nonoverlapping(
+            value.as_ptr(),
+            output.add(*len),
+            value.len(),
+        );
+    }
+    *len += value.len();
 }
