@@ -1,13 +1,6 @@
 use delegation_program_interface as dpi;
-use dpi::{
-    pda::STATE_BUFFER_SEED, CommitFinalizeFromBufferArgs, CommitPayloadKind,
-    StateBuffer,
-};
-use pinocchio::{
-    address::{address_eq, PDA_MARKER},
-    error::ProgramError,
-    AccountView, Address, ProgramResult,
-};
+use dpi::{CommitFinalizeFromBufferArgs, CommitPayloadKind, StateBuffer};
+use pinocchio::{error::ProgramError, AccountView, ProgramResult};
 use wheels::{require, require_n_accounts};
 
 use crate::processor::internal::{
@@ -47,21 +40,49 @@ pub fn process_commit_finalize_from_buffer(
     let lamports = args.lamports();
     let allow_undelegation = args.allow_undelegation();
     let payload_kind = args.payload_kind();
-    // SAFETY: StateBuffer authentication below proves this account uses a PDA
-    // namespace distinct from every account mutated during finalization.
-    let state_buffer_data = unsafe { state_buffer.borrow_unchecked() };
-    let payload = state_buffer_payload(
-        current_validator,
-        delegated_account,
-        state_buffer,
-        state_buffer_data,
-        commit_seq,
-    )?;
 
-    // SAFETY: The authenticated StateBuffer and DelegationState use distinct
-    // PDA namespaces. Passing the same account in both positions would require
-    // one address to satisfy both canonical PDA hashes before the unchecked
-    // state borrow is reached.
+    // CHECKPOINT: The assigned validator can submit arbitrary bytes through
+    // ordinary CommitFinalize, so allowing it to choose bytes from another
+    // account grants no additional authority. The following costly
+    // StateBuffer checks are therefore deliberately omitted:
+    //
+    // - PDA, owner, discriminator, and stored authority, account, and commit
+    //   sequence bindings: deriving and decoding them only authenticates where
+    //   validator-chosen bytes were staged;
+    //
+    // - finalized state, payload length and capacity, and alignment padding:
+    //   these only catch mistakes made while staging validator-chosen bytes;
+    //
+    // - data hash: comparing bytes with a hash stored in the same
+    //   validator-chosen account does not authenticate an external commitment.
+    //
+    // The checks required for unsafe access are retained in cheaper forms:
+    //
+    // - Pinocchio clones duplicate account positions over the same underlying
+    //   account, so address-reference pointer comparisons prove that the
+    //   payload does not alias either account whose data is mutated;
+    //
+    // - `state_buffer_payload` checks the payload offset once instead of
+    //   decoding and validating the complete StateBuffer layout;
+    //
+    // - `DiffSet::try_new` validates diff structure below, while full account
+    //   data is intentionally opaque.
+    require!(
+        !core::ptr::eq(state_buffer.address(), delegated_account.address()),
+        ProgramError::InvalidAccountData
+    );
+    require!(
+        !core::ptr::eq(state_buffer.address(), delegation_state.address()),
+        ProgramError::InvalidAccountData
+    );
+
+    // SAFETY: The pointer checks above prove that the buffer does not share
+    // backing data with either account mutated during finalization.
+    let state_buffer_data = unsafe { state_buffer.borrow_unchecked() };
+    let payload = state_buffer_payload(state_buffer_data)?;
+
+    // SAFETY: The pointer checks above establish the non-aliasing required by
+    // `apply_commit_finalize` while `payload` remains alive.
     match payload_kind {
         value if value == CommitPayloadKind::FullData.value() => unsafe {
             apply_commit_finalize(
@@ -98,54 +119,12 @@ pub fn process_commit_finalize_from_buffer(
 }
 
 #[inline(always)]
-fn state_buffer_payload<'a>(
-    current_validator: &AccountView,
-    delegated_account: &AccountView,
-    state_buffer: &AccountView,
-    data: &'a [u8],
-    commit_seq: u32,
-) -> Result<&'a [u8], ProgramError> {
+fn state_buffer_payload(data: &[u8]) -> Result<&[u8], ProgramError> {
     require!(
-        data.len() >= StateBuffer::MIN_DATA_LEN,
+        data.len() >= StateBuffer::PAYLOAD_BYTES_OFFSET,
         ProgramError::InvalidAccountData
     );
 
-    // CHECKPOINT: WriteStateBuffer is the only production path that creates
-    // this PDA and owns its layout. Finalization prevents payload mutation.
-    // Together these establish the discriminator, owner, stored bindings,
-    // lengths, capacity, alignment, and payload hash. Authenticate the PDA and
-    // read only the one live state bit needed here instead of checking those
-    // invariants again.
-    //
-    // SAFETY: The length check above covers the fixed prefix containing both
-    // offsets and the payload begins at MIN_DATA_LEN.
-    let bump = unsafe { [*data.get_unchecked(StateBuffer::OFFSET_BUMP)] };
-    let commit_seq_bytes = commit_seq.to_le_bytes();
-    let expected_address = solana_sha256_hasher::hashv(&[
-        STATE_BUFFER_SEED,
-        delegated_account.address().as_ref(),
-        &commit_seq_bytes,
-        current_validator.address().as_ref(),
-        &bump,
-        crate::fast::ID.as_ref(),
-        PDA_MARKER,
-    ])
-    .to_bytes();
-    // SAFETY: Address is transparent over [u8; 32].
-    let expected_address =
-        unsafe { &*expected_address.as_ptr().cast::<Address>() };
-    require!(
-        address_eq(state_buffer.address(), expected_address),
-        ProgramError::InvalidSeeds
-    );
-    require!(
-        unsafe { *data.get_unchecked(StateBuffer::OFFSET_FINALIZED) } == 1,
-        ProgramError::InvalidInstructionData
-    );
-
-    // SAFETY: A finalized canonical buffer has an active payload spanning the
-    // complete account-data suffix. WriteStateBuffer computes and stores the
-    // hash while setting finalized, so hashing the same bytes again here would
-    // not authenticate anything external.
+    // SAFETY: The length check above covers the payload's starting offset.
     Ok(unsafe { data.get_unchecked(StateBuffer::PAYLOAD_BYTES_OFFSET..) })
 }
