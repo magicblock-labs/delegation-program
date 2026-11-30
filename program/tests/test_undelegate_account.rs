@@ -1,12 +1,13 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
-    consts::EXTERNAL_UNDELEGATE_DISCRIMINATOR,
+    consts::RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR,
     instruction_builder::undelegate,
     pda::{
-        delegation_cluster_pda, delegation_state_pda, undelegate_buffer_pda,
+        delegation_cluster_pda, delegation_state_pda,
+        delegation_state_pda_from_bump,
     },
-    DelegationCluster, DelegationSeed, DelegationState, UndelegationRequester,
+    DelegationCluster, DelegationState, UndelegationRequester,
 };
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
@@ -89,12 +90,6 @@ async fn test_undelegate_assigns_account_without_recreating_it() {
         .await
         .unwrap()
         .is_none());
-    assert!(context
-        .banks
-        .get_account(undelegate_buffer_pda(&context.delegated_account).0)
-        .await
-        .unwrap()
-        .is_none());
     assert_eq!(
         context
             .banks
@@ -140,6 +135,37 @@ async fn test_undelegate_empty_system_account_without_callback() {
     assert_eq!(delegated_account.owner, system_program::id());
     assert!(delegated_account.data.is_empty());
     assert_eq!(delegated_account.lamports, ACCOUNT_LAMPORTS);
+}
+
+#[tokio::test]
+async fn test_undelegate_reuses_state_for_maximum_account_data() {
+    let account_data = vec![7; pinocchio::account::MAX_PERMITTED_DATA_INCREASE];
+    let context = setup_undelegate_test(
+        account_data.clone(),
+        OWNER_PROGRAM_ID,
+        UndelegationRequester::Validator,
+        false,
+    )
+    .await;
+
+    submit_undelegate(&context, &context.current_validator)
+        .await
+        .unwrap();
+
+    let delegated_account = context
+        .banks
+        .get_account(context.delegated_account)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(delegated_account.owner, OWNER_PROGRAM_ID);
+    assert_eq!(delegated_account.data, account_data);
+    assert!(context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]
@@ -201,8 +227,7 @@ async fn submit_undelegate(
         context.original_owner,
         context.delegation_cluster,
         context.delegation_rent_payer,
-    )
-    .unwrap();
+    );
     let transaction = Transaction::new_signed_with_payer(
         &[instruction],
         Some(&context.payer.pubkey()),
@@ -231,22 +256,11 @@ async fn setup_undelegate_test(
 
     let current_validator = Keypair::new();
     let delegation_rent_payer = Pubkey::new_unique();
-    let (delegated_account, delegated_account_bump, encoded_seeds) =
-        if original_owner == system_program::id() {
-            (Pubkey::new_unique(), 0, vec![])
-        } else {
-            let (delegated_account, bump) =
-                Pubkey::find_program_address(&[ACCOUNT_SEED], &original_owner);
-            (
-                delegated_account,
-                bump,
-                DelegationSeed {
-                    value: ACCOUNT_SEED.to_vec(),
-                }
-                .encode()
-                .unwrap(),
-            )
-        };
+    let delegated_account = if original_owner == system_program::id() {
+        Pubkey::new_unique()
+    } else {
+        Pubkey::find_program_address(&[ACCOUNT_SEED], &original_owner).0
+    };
     let cluster_id = Pubkey::new_unique();
     let delegation_cluster = delegation_cluster_pda(&cluster_id);
     let (_, cluster_bump) = Pubkey::find_program_address(
@@ -325,9 +339,6 @@ async fn setup_undelegate_test(
         lamports: ACCOUNT_LAMPORTS,
         last_commit_seq: 1,
         undelegation_requester: requester.value(),
-        delegated_account_bump,
-        seed_count: u8::from(!encoded_seeds.is_empty()),
-        encoded_seeds,
     }
     .encode()
     .unwrap();
@@ -362,33 +373,33 @@ fn owner_program_processor(
     accounts: &[AccountInfo],
     data: &[u8],
 ) -> ProgramResult {
-    let expected_callback_data = [
-        EXTERNAL_UNDELEGATE_DISCRIMINATOR.as_slice(),
-        1_u32.to_le_bytes().as_slice(),
-        (ACCOUNT_SEED.len() as u32).to_le_bytes().as_slice(),
-        ACCOUNT_SEED,
-    ]
-    .concat();
-    if program_id != &OWNER_PROGRAM_ID || data != expected_callback_data {
+    let Some((&state_bump, trailing)) = data
+        .strip_prefix(&RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR)
+        .and_then(|data| data.split_first())
+    else {
+        return Err(ProgramError::InvalidInstructionData);
+    };
+    if program_id != &OWNER_PROGRAM_ID || !trailing.is_empty() {
         return Err(ProgramError::InvalidInstructionData);
     }
 
     let mut accounts = accounts.iter();
     let delegated_account = next_account_info(&mut accounts)?;
-    let undelegate_buffer = next_account_info(&mut accounts)?;
-    let payer = next_account_info(&mut accounts)?;
-    let system_program_account = next_account_info(&mut accounts)?;
+    let delegation_state = next_account_info(&mut accounts)?;
     if delegated_account.owner != program_id
         || !delegated_account.is_writable
-        || undelegate_buffer.owner != &dpi::id()
-        || !undelegate_buffer.is_signer
-        || !payer.is_signer
-        || system_program_account.key != &system_program::id()
+        || delegation_state.owner != &dpi::id()
+        || !delegation_state.is_signer
+        || delegation_state.key
+            != &delegation_state_pda_from_bump(
+                delegated_account.key,
+                state_bump,
+            )
     {
         return Err(ProgramError::InvalidAccountData);
     }
 
-    let buffer_data = undelegate_buffer.try_borrow_data()?;
+    let buffer_data = delegation_state.try_borrow_data()?;
     let mut delegated_data = delegated_account.try_borrow_mut_data()?;
     if delegated_data.len() != buffer_data.len() {
         return Err(ProgramError::InvalidAccountData);

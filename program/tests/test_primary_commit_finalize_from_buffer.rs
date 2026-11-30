@@ -281,9 +281,6 @@ async fn setup_test(
         lamports: INITIAL_LAMPORTS,
         last_commit_seq: 0,
         undelegation_requester: UndelegationRequester::None.value(),
-        delegated_account_bump: 0,
-        seed_count: 0,
-        encoded_seeds: vec![],
     }
     .encode()
     .unwrap();

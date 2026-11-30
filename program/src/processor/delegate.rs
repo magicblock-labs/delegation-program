@@ -112,18 +112,14 @@ pub fn process_delegate(
     );
     drop(delegation_cluster_data);
 
-    let seeds = args.seeds();
-    let encoded_seeds = seeds.as_bytes();
-    let final_state_len =
-        DelegationState::data_len_from_encoded_seeds_len(encoded_seeds.len())?;
     let delegated_account_lamports = delegated_account.lamports();
     let rent = Rent::get()?;
 
     create_pda_with_rent_exempt_lamports(
         delegation_state,
         &crate::fast::ID,
-        DelegationState::MIN_DATA_LEN,
-        rent.try_minimum_balance(final_state_len)?,
+        DelegationState::DATA_LEN,
+        rent.try_minimum_balance(DelegationState::DATA_LEN)?,
         &[Signer::from(&[
             Seed::from(DELEGATION_STATE_SEED),
             Seed::from(delegated_account.address().as_ref()),
@@ -143,9 +139,6 @@ pub fn process_delegate(
     state.lamports_mut().set(delegated_account_lamports);
     state.last_commit_seq_mut().set(0);
     *state.undelegation_requester_mut() = UndelegationRequester::None.value();
-    *state.delegated_account_bump_mut() = args.delegated_account_bump();
-    *state.seed_count_mut() = seeds.len() as u8;
-    state.encoded_seeds_mut().extend_from_slice(encoded_seeds)?;
 
     if !delegate_buffer.is_data_empty() {
         require_eq!(

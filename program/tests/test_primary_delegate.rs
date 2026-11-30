@@ -85,8 +85,6 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
         .unwrap()
         .unwrap();
     let state = DelegationState::decode(&state_account.data).unwrap();
-    let seeds = state.seeds().unwrap();
-
     assert_eq!(state.discriminator(), DelegationState::DISCRIMINATOR);
     assert_eq!(state.bump(), expected_state_bump);
     assert_eq!(*state.delegated_account(), context.delegated_account);
@@ -99,12 +97,6 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
         state.undelegation_requester(),
         UndelegationRequester::None.value()
     );
-    assert_eq!(
-        state.delegated_account_bump(),
-        context.delegated_account_bump
-    );
-    assert_eq!(seeds.len(), 1);
-    assert_eq!(seeds.get(0).unwrap().value(), DELEGATED_ACCOUNT_SEED);
     assert_eq!(
         state_account.lamports,
         Rent::default().minimum_balance(state_account.data.len())
