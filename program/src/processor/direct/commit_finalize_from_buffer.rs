@@ -16,7 +16,7 @@ use crate::processor::internal::{
 /// 3: `[]`                 finalized StateBuffer PDA
 /// 4: `[]`                 DelegationCluster PDA
 /// 5: `[]`                 system program, required by system CPI
-#[inline(never)]
+#[inline(always)]
 pub fn process_commit_finalize_from_buffer(
     accounts: &[AccountView],
     data: &[u8],
