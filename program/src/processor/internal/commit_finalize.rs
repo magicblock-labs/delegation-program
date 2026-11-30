@@ -5,15 +5,15 @@ use dpi::{
     UndelegationRequester,
 };
 use pinocchio::{
-    address::{address_eq, PDA_MARKER},
+    address::PDA_MARKER,
     error::ProgramError,
     sysvars::{rent::Rent, Sysvar},
     AccountView, Address, ProgramResult,
 };
 use pinocchio_system::instructions as system;
 use wheels::{
-    layout::LayoutStorageMutUnchecked, require, require_eq, require_ge,
-    require_signer,
+    layout::LayoutStorageMutUnchecked, require, require_eq, require_eq_keys,
+    require_ge, require_signer,
 };
 
 use crate::{
@@ -140,8 +140,10 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
         let expected_state_address =
             unsafe { &*expected_state_address.as_ptr().cast::<Address>() };
 
-        require!(
-            address_eq(delegation_state.address(), expected_state_address),
+        require_eq_keys!(
+            @no_key_logs;
+            delegation_state.address(),
+            expected_state_address,
             ProgramError::InvalidSeeds
         );
     }
@@ -301,8 +303,10 @@ pub(crate) fn validate_direct_cluster_policy(
         true,
         ProgramError::InvalidInstructionData
     );
-    require!(
-        address_eq(cluster.current_validator(), current_validator.address()),
+    require_eq_keys!(
+        @no_key_logs;
+        cluster.current_validator(),
+        current_validator.address(),
         DlpError::InvalidAuthority
     );
 
@@ -318,8 +322,10 @@ pub(crate) fn validate_commit_state(
     state: &DelegationStateView<'_>,
     commit_seq: u32,
 ) -> ProgramResult {
-    require!(
-        address_eq(state.delegation_cluster(), delegation_cluster.address()),
+    require_eq_keys!(
+        @no_key_logs;
+        state.delegation_cluster(),
+        delegation_cluster.address(),
         ProgramError::InvalidAccountData
     );
     require_eq!(
