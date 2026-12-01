@@ -1,4 +1,4 @@
-use std::cmp::{min, Ordering};
+use std::cmp::Ordering;
 
 use pinocchio::error::ProgramError;
 use rkyv::util::AlignedVec;
@@ -46,11 +46,8 @@ use crate::{error::DlpError, require_eq, require_le};
 ///
 /// Diff Format:
 ///
-/// Since an account could have modifications at multiple places (i.e imagine modifying
-/// multiple fields in a struct), the diff could consist of multiple segments of [u8], one
-/// segment for each contiguous change. So we compute these segments of change, and concatenate them
-/// to form one big segment/slice. However, in doing so, we lose the lengths of each segment and the
-/// position of change in the original data. So the headers below captures all these necessary information:
+/// Changed runs separated by at most eight unchanged bytes share a segment.
+/// The header records each segment's offset in the concatenated bytes and in the account.
 ///
 ///  - Length of the given changed data (the second argument to compute_diff).
 ///  - Number of slices: first 4 bytes.  
@@ -119,46 +116,25 @@ use crate::{error::DlpError, require_eq, require_le};
 ///  - 4 71      : u32, u32 : second offset pair (offset in diff, offset in account)
 ///  - 11 ... 78 : each u8  : concatenated diff bytes
 pub fn compute_diff(original: &[u8], changed: &[u8]) -> AlignedVec {
-    // 1. identify contiguous diff slices
-    let mut diffs: Vec<(usize, &[u8])> = Vec::new();
-    let min_len = min(original.len(), changed.len());
-    let mut diff_size = 0;
-    let mut i = 0;
-    while i < min_len {
-        if original[i] != changed[i] {
-            // start of diff
-            let start = i;
-            while i < min_len && original[i] != changed[i] {
-                i += 1;
+    let mut segments: Vec<OffsetInData> = Vec::new();
+    for (offset, byte) in changed.iter().enumerate() {
+        if original.get(offset) == Some(byte) {
+            continue;
+        }
+        match segments.last_mut() {
+            Some(last) if offset - last.end <= SIZE_OF_SINGLE_OFFSET_PAIR => {
+                last.end = offset + 1;
             }
-            diffs.push((start, &changed[start..i]));
-            diff_size += i - start;
-        } else {
-            i += 1;
+            _ => segments.push(offset..offset + 1),
         }
     }
 
-    // 2. handle expansion/shrinkage
-    match changed.len().cmp(&original.len()) {
-        Ordering::Greater => {
-            // extra bytes at the end
-            diffs.push((original.len(), &changed[original.len()..]));
-            diff_size += changed.len() - original.len();
-        }
-        Ordering::Less => {
-            // account shrunk: data truncated
-            // nothing to do here
-        }
-        Ordering::Equal => {
-            // already handled
-        }
-    };
+    let diff_size: usize = segments.iter().map(|segment| segment.len()).sum();
 
-    // 3. serialize according to the spec
     let mut output = AlignedVec::with_capacity(
         SIZE_OF_CHANGED_LEN
             + SIZE_OF_NUM_OFFSET_PAIRS
-            + SIZE_OF_SINGLE_OFFSET_PAIR * diffs.len()
+            + SIZE_OF_SINGLE_OFFSET_PAIR * segments.len()
             + diff_size,
     );
 
@@ -166,22 +142,31 @@ pub fn compute_diff(original: &[u8], changed: &[u8]) -> AlignedVec {
     output.extend_from_slice(&(changed.len() as u32).to_le_bytes());
 
     // number of slices / offset-pairs (4 bytes)
-    output.extend_from_slice(&(diffs.len() as u32).to_le_bytes());
+    output.extend_from_slice(&(segments.len() as u32).to_le_bytes());
 
     // compute offset pairs (offset_in_diff: 4 bytes, offset_in_account: 4 bytes)
     let mut offset_in_diff = 0u32;
-    for (offset_in_account, slice) in &diffs {
+    for segment in &segments {
         output.extend_from_slice(&offset_in_diff.to_le_bytes());
-        output.extend_from_slice(&(*offset_in_account as u32).to_le_bytes());
-        offset_in_diff += slice.len() as u32;
+        output.extend_from_slice(&(segment.start as u32).to_le_bytes());
+        offset_in_diff += segment.len() as u32;
     }
 
     // append concatenated diff bytes: concatenated len = sum of len of the diff-segments
-    for (_, slice) in diffs {
-        output.extend_from_slice(slice);
+    for segment in segments {
+        output.extend_from_slice(&changed[segment]);
     }
 
     output
+}
+
+/// Returns the merged diff when sending it costs fewer bytes than the full state.
+pub fn compute_merged_diff(
+    original: &[u8],
+    changed: &[u8],
+) -> Option<AlignedVec> {
+    let diff = compute_diff(original, changed);
+    (diff.len() < changed.len()).then_some(diff)
 }
 
 /// Detects if there is size change in the changed data.
@@ -379,6 +364,31 @@ mod tests {
     };
 
     #[test]
+    fn merged_segments_and_full_state_cutoff() {
+        let original = [0; 128];
+        for (len, offsets, count) in [
+            (128, &[60, 69][..], 1),
+            (128, &[60, 70], 2),
+            (136, &[119], 1),
+            (120, &[10], 1),
+        ] {
+            let mut changed = vec![0; len];
+            for &offset in offsets {
+                changed[offset] = 1;
+            }
+            let bytes =
+                super::compute_merged_diff(&original, &changed).unwrap();
+            let diff = DiffSet::try_new(&bytes).unwrap();
+            assert_eq!(diff.segments_count(), count);
+            assert_eq!(apply_diff_copy(&original, &diff).unwrap(), changed);
+        }
+        let mut changed = [0; 17];
+        changed[0] = 1;
+        assert!(super::compute_merged_diff(&original, &changed).is_none());
+        assert!(super::compute_merged_diff(&original, &[1; 128]).is_none());
+    }
+
+    #[test]
     fn test_no_change() {
         let original = [0; 100];
         let diff = compute_diff(&original, &original);
@@ -570,7 +580,7 @@ mod tests {
     fn test_using_large_random_data() {
         // Test Plan:
         // - Use a random account size (between 2 MB and 10 MB).
-        // - Mutate it at random, non-overlapping and 8-byte-separated regions.
+        // - Mutate regions separated by more than one offset pair.
         // - Use random patch sizes (2–256 bytes).
         // - Verify that apply_diff(original, diff) reproduces changed.
 
@@ -612,7 +622,8 @@ mod tests {
                 slices
                     .push((diff_offset, copy[diff_offset..diff_end].to_vec()));
 
-                offset_range = (diff_end + 8)..(diff_end + 8 + slab);
+                let next = diff_end + super::SIZE_OF_SINGLE_OFFSET_PAIR + 1;
+                offset_range = next..next + slab;
             }
             (copy, slices)
         };
