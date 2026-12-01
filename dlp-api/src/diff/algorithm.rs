@@ -612,10 +612,10 @@ mod tests {
                 let diff_end = (diff_offset + diff_len).min(copy.len());
 
                 // Overwrite with new random data
-                for i in diff_offset..diff_end {
-                    let old = copy[i];
-                    while old == copy[i] {
-                        copy[i] = rng.gen::<u8>();
+                for byte in &mut copy[diff_offset..diff_end] {
+                    let old = *byte;
+                    while old == *byte {
+                        *byte = rng.gen::<u8>();
                     }
                 }
                 // println!("{diff_offset}, {diff_end} => {diff_len}");
