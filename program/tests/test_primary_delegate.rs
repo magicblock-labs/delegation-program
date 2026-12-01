@@ -310,6 +310,75 @@ async fn test_delegate_rejects_wrong_delegated_account_seeds() {
 }
 
 #[tokio::test]
+async fn test_delegate_rejects_wrong_buffer_and_state_addresses() {
+    let context = setup_delegate_test().await;
+    let delegated = &context.accounts[0];
+    let wrong_address = context.accounts[1].address;
+
+    {
+        let mut instruction = delegate(
+            context.payer.pubkey(),
+            OWNER_PROGRAM_ID,
+            context.delegation_cluster,
+            DelegateEntry::new(
+                delegated.address,
+                delegated.bump,
+                vec![DelegationSeed {
+                    value: delegated.seed.to_vec(),
+                }],
+            ),
+        )
+        .unwrap();
+        instruction.accounts[5].pubkey = wrong_address;
+
+        let result = submit_instruction(&context, instruction).await;
+        assert!(
+            matches!(
+                &result,
+                Err(BanksClientError::TransactionError(
+                    TransactionError::InstructionError(
+                        0,
+                        InstructionError::InvalidSeeds
+                    )
+                ))
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
+
+    {
+        let mut instruction = delegate(
+            context.payer.pubkey(),
+            OWNER_PROGRAM_ID,
+            context.delegation_cluster,
+            DelegateEntry::new(
+                delegated.address,
+                delegated.bump,
+                vec![DelegationSeed {
+                    value: delegated.seed.to_vec(),
+                }],
+            ),
+        )
+        .unwrap();
+        instruction.accounts[6].pubkey = wrong_address;
+
+        let result = submit_instruction(&context, instruction).await;
+        assert!(
+            matches!(
+                &result,
+                Err(BanksClientError::TransactionError(
+                    TransactionError::InstructionError(
+                        0,
+                        InstructionError::InvalidSeeds
+                    )
+                ))
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_delegate_rejects_empty_batch() {
     let context = setup_delegate_test().await;
     let instruction = Instruction {

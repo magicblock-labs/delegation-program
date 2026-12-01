@@ -6,7 +6,7 @@ use dpi::{
     DelegateArgs, DelegationCluster, DelegationState, UndelegationRequester,
 };
 use pinocchio::{
-    address::{address_eq, Address},
+    address::{address_eq, Address, PDA_MARKER},
     cpi::{Seed, Signer},
     error::ProgramError,
     sysvars::{clock::Clock, rent::Rent, Sysvar},
@@ -71,16 +71,18 @@ pub fn process_delegate(
     let delegation_cluster_state =
         DelegationCluster::decode(delegation_cluster_data.as_ref())?;
     let delegation_cluster_bump = [delegation_cluster_state.bump()];
-    dpi::require_initialized_pda!(
+    require_pda_hash(
         delegation_cluster,
         &[
             DELEGATION_CLUSTER_SEED,
             delegation_cluster_state.cluster_id().as_ref(),
             &delegation_cluster_bump,
+            crate::fast::ID.as_ref(),
+            PDA_MARKER,
         ],
-        &crate::fast::ID,
-        false
-    );
+        false,
+    )?;
+    require_owned_by!(delegation_cluster, &crate::fast::ID);
     require_eq!(
         &delegation_cluster_state.discriminator(),
         &DelegationCluster::DISCRIMINATOR,
@@ -112,16 +114,17 @@ pub fn process_delegate(
         validate_delegated_account(delegated_account, original_owner, &entry)?;
 
         let delegate_buffer_bump = [entry.delegate_buffer_bump()];
-        dpi::require_pda!(
+        require_pda_hash(
             delegate_buffer,
             &[
                 DELEGATE_BUFFER_TAG,
                 delegated_account.address().as_ref(),
                 &delegate_buffer_bump,
+                original_owner.address().as_ref(),
+                PDA_MARKER,
             ],
-            original_owner.address(),
-            true
-        );
+            true,
+        )?;
 
         let delegation_state_bump = dpi::requires::require_uninitialized_pda(
             delegation_state,
@@ -220,32 +223,60 @@ fn validate_delegated_account(
 
     require!(!seeds.is_empty(), ProgramError::InvalidInstructionData);
 
-    let mut pda_seeds: [&[u8]; DelegationState::MAX_SEEDS + 1] =
-        [&[]; DelegationState::MAX_SEEDS + 1];
+    let mut pda_hash_input: [&[u8]; DelegationState::MAX_SEEDS + 3] =
+        [&[]; DelegationState::MAX_SEEDS + 3];
     for (index, seed) in seeds.iter().enumerate() {
         require_le!(
             seed.value().len(),
             DelegationState::MAX_SEED_LEN,
             ProgramError::MaxSeedLengthExceeded
         );
-        pda_seeds[index] = seed.value();
+        pda_hash_input[index] = seed.value();
     }
     let delegated_account_bump = [args.delegated_account_bump()];
-    pda_seeds[seeds.len()] = &delegated_account_bump;
+    pda_hash_input[seeds.len()] = &delegated_account_bump;
 
     let owner = if address_eq(original_owner.address(), &pinocchio_system::ID) {
         &crate::fast::ID
     } else {
         original_owner.address()
     };
-    let derived_account =
-        Address::create_program_address(&pda_seeds[..=seeds.len()], owner)
-            .map_err(|_| ProgramError::InvalidSeeds)?;
+    pda_hash_input[seeds.len() + 1] = owner.as_ref();
+    pda_hash_input[seeds.len() + 2] = PDA_MARKER;
+    require_pda_hash(
+        delegated_account,
+        &pda_hash_input[..seeds.len() + 3],
+        false,
+    )?;
+
+    Ok(())
+}
+
+/// Validates a PDA from the exact input hashed by `create_program_address`.
+///
+/// The caller must validate Solana's seed count and length limits before
+/// appending the program id and [`PDA_MARKER`]. Rejecting on-curve hashes keeps
+/// this equivalent to `create_program_address`; hash comparison alone does not.
+#[inline(always)]
+fn require_pda_hash(
+    account: &AccountView,
+    hash_input: &[&[u8]],
+    is_writable: bool,
+) -> ProgramResult {
+    let derived = solana_sha256_hasher::hashv(hash_input).to_bytes();
+    // SAFETY: `Address` is transparent over `[u8; 32]`.
+    let derived = unsafe { &*derived.as_ptr().cast::<Address>() };
+
+    require!(!is_on_curve_fast(derived), ProgramError::InvalidSeeds);
     require_eq_keys!(
-        &derived_account,
-        delegated_account.address(),
+        @no_key_logs;
+        account.address(),
+        derived,
         ProgramError::InvalidSeeds
     );
+    if is_writable {
+        require!(account.is_writable(), ProgramError::Immutable);
+    }
 
     Ok(())
 }
