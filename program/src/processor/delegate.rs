@@ -15,7 +15,8 @@ use pinocchio::{
 use pinocchio_system::instructions as system;
 use wheels::{
     layout::Decodable, require, require_eq, require_eq_keys, require_ge,
-    require_le, require_n_accounts, require_owned_by, require_signer,
+    require_le, require_n_accounts_with_optionals, require_owned_by,
+    require_signer,
 };
 
 use crate::{
@@ -26,58 +27,38 @@ use crate::{
     requires::StandardCtx,
 };
 
-/// Delegate an account to one delegation cluster.
+/// Delegate one or more accounts to one delegation cluster.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` delegation-state rent payer
-/// 1: `[signer, writable]` delegated account, signed by its owner program
-/// 2: `[]`                 original owner program
-/// 3: `[writable]`         owner-program delegate buffer PDA
-/// 4: `[writable]`         DelegationState PDA
-/// 5: `[]`                 DelegationCluster PDA
-/// 6: `[]`                 system program, required by system CPI
+/// 1: `[]`                 original owner program
+/// 2: `[]`                 DelegationCluster PDA
+/// 3: `[]`                 system program, required by system CPI
+///
+/// The following account triplet is repeated for each encoded entry:
+/// - `[signer, writable]` delegated account, signed by its owner program
+/// - `[writable]`         owner-program delegate buffer PDA
+/// - `[writable]`         DelegationState PDA
 #[inline(never)]
 pub fn process_delegate(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
-    let [
-        payer, // force multi-line
-        delegated_account,
-        original_owner,
-        delegate_buffer,
-        delegation_state,
-        delegation_cluster,
-        _system_program,
-    ] = require_n_accounts!(accounts, 7);
+    let (
+        [payer, original_owner, delegation_cluster, _system_program],
+        account_triplets,
+    ) = require_n_accounts_with_optionals!(accounts, 4);
 
     require_signer!(payer);
-    require_signer!(delegated_account);
-    require_owned_by!(delegated_account, &crate::fast::ID);
 
     let args = DelegateArgs::decode(data)?;
-    validate_delegated_account(delegated_account, original_owner, &args)?;
-
-    let delegate_buffer_bump = [args.delegate_buffer_bump()];
-    dpi::require_pda!(
-        delegate_buffer,
-        &[
-            DELEGATE_BUFFER_TAG,
-            delegated_account.address().as_ref(),
-            &delegate_buffer_bump,
-        ],
-        original_owner.address(),
-        true
+    let entries = args.entries();
+    require!(!entries.is_empty(), ProgramError::InvalidInstructionData);
+    require_eq!(
+        account_triplets.len(),
+        entries.len() * 3,
+        ProgramError::InvalidInstructionData
     );
-
-    let delegation_state_bump = dpi::requires::require_uninitialized_pda(
-        delegation_state,
-        &[DELEGATION_STATE_SEED, delegated_account.address().as_ref()],
-        &crate::fast::ID,
-        true,
-        StandardCtx::new("delegation state"),
-    )?;
-    let delegation_state_bump_seed = [delegation_state_bump];
 
     let delegation_cluster_data = delegation_cluster.try_borrow()?;
     let delegation_cluster_state =
@@ -104,60 +85,101 @@ pub fn process_delegate(
     );
     drop(delegation_cluster_data);
 
-    let delegated_account_lamports = delegated_account.lamports();
     let rent = Rent::get()?;
+    let delegation_state_rent =
+        rent.try_minimum_balance(DelegationState::DATA_LEN)?;
+    let empty_account_rent = rent.try_minimum_balance(0)?;
+    let delegation_slot = Clock::get()?.slot;
 
-    create_pda_with_rent_exempt_lamports(
-        delegation_state,
-        &crate::fast::ID,
-        DelegationState::DATA_LEN,
-        rent.try_minimum_balance(DelegationState::DATA_LEN)?,
-        &[Signer::from(&[
-            Seed::from(DELEGATION_STATE_SEED),
-            Seed::from(delegated_account.address().as_ref()),
-            Seed::from(&delegation_state_bump_seed),
-        ])],
-        payer,
-    )?;
+    for (entry, account_triplet) in
+        entries.iter().zip(account_triplets.chunks_exact(3))
+    {
+        let [delegated_account, delegate_buffer, delegation_state] =
+            account_triplet
+        else {
+            return Err(ProgramError::InvalidInstructionData);
+        };
 
-    let mut state = DelegationState::decode_mut(delegation_state)?;
-    *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
-    *state.bump_mut() = delegation_state_bump;
-    *state.delegated_account_mut() = *delegated_account.address();
-    *state.delegation_cluster_mut() = *delegation_cluster.address();
-    *state.original_owner_mut() = *original_owner.address();
-    *state.rent_payer_mut() = *payer.address();
-    state.delegation_slot_mut().set(Clock::get()?.slot);
-    state.lamports_mut().set(delegated_account_lamports);
-    state.last_commit_seq_mut().set(0);
-    *state.undelegation_requester_mut() = UndelegationRequester::None.value();
+        require_signer!(delegated_account);
+        require_owned_by!(delegated_account, &crate::fast::ID);
+        validate_delegated_account(delegated_account, original_owner, &entry)?;
 
-    if !delegate_buffer.is_data_empty() {
-        require_eq!(
-            delegate_buffer.data_len(),
-            delegated_account.data_len(),
-            ProgramError::InvalidAccountData
+        let delegate_buffer_bump = [entry.delegate_buffer_bump()];
+        dpi::require_pda!(
+            delegate_buffer,
+            &[
+                DELEGATE_BUFFER_TAG,
+                delegated_account.address().as_ref(),
+                &delegate_buffer_bump,
+            ],
+            original_owner.address(),
+            true
         );
-        delegated_account
-            .try_borrow_mut()?
-            .copy_from_slice(delegate_buffer.try_borrow()?.as_ref());
-    }
 
-    // Preserve the original zero-lamport state in DelegationState, then fund
-    // an empty delegated account enough to keep it alive on the base layer.
-    if delegated_account_lamports == 0 && delegated_account.is_data_empty() {
-        system::Transfer {
-            from: payer,
-            to: delegated_account,
-            lamports: rent.try_minimum_balance(0)?,
+        let delegation_state_bump = dpi::requires::require_uninitialized_pda(
+            delegation_state,
+            &[DELEGATION_STATE_SEED, delegated_account.address().as_ref()],
+            &crate::fast::ID,
+            true,
+            StandardCtx::new("delegation state"),
+        )?;
+        let delegation_state_bump_seed = [delegation_state_bump];
+
+        let delegated_account_lamports = delegated_account.lamports();
+        create_pda_with_rent_exempt_lamports(
+            delegation_state,
+            &crate::fast::ID,
+            DelegationState::DATA_LEN,
+            delegation_state_rent,
+            &[Signer::from(&[
+                Seed::from(DELEGATION_STATE_SEED),
+                Seed::from(delegated_account.address().as_ref()),
+                Seed::from(&delegation_state_bump_seed),
+            ])],
+            payer,
+        )?;
+
+        let mut state = DelegationState::decode_mut(delegation_state)?;
+        *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
+        *state.bump_mut() = delegation_state_bump;
+        *state.delegated_account_mut() = *delegated_account.address();
+        *state.delegation_cluster_mut() = *delegation_cluster.address();
+        *state.original_owner_mut() = *original_owner.address();
+        *state.rent_payer_mut() = *payer.address();
+        state.delegation_slot_mut().set(delegation_slot);
+        state.lamports_mut().set(delegated_account_lamports);
+        state.last_commit_seq_mut().set(0);
+        *state.undelegation_requester_mut() =
+            UndelegationRequester::None.value();
+
+        if !delegate_buffer.is_data_empty() {
+            require_eq!(
+                delegate_buffer.data_len(),
+                delegated_account.data_len(),
+                ProgramError::InvalidAccountData
+            );
+            delegated_account
+                .try_borrow_mut()?
+                .copy_from_slice(delegate_buffer.try_borrow()?.as_ref());
         }
-        .invoke()?;
+
+        // Preserve the original zero-lamport state in DelegationState, then
+        // fund an empty account enough to keep it alive on the base layer.
+        if delegated_account_lamports == 0 && delegated_account.is_data_empty()
+        {
+            system::Transfer {
+                from: payer,
+                to: delegated_account,
+                lamports: empty_account_rent,
+            }
+            .invoke()?;
+        }
+        require_ge!(
+            delegated_account.lamports(),
+            rent.try_minimum_balance(delegated_account.data_len())?,
+            DlpError::InsufficientRent
+        );
     }
-    require_ge!(
-        delegated_account.lamports(),
-        rent.try_minimum_balance(delegated_account.data_len())?,
-        DlpError::InsufficientRent
-    );
 
     Ok(())
 }
@@ -165,7 +187,7 @@ pub fn process_delegate(
 fn validate_delegated_account(
     delegated_account: &AccountView,
     original_owner: &AccountView,
-    args: &dpi::DelegateArgsView<'_>,
+    args: &dpi::DelegateAccountArgsView<'_>,
 ) -> ProgramResult {
     let seeds = args.seeds();
     require_le!(
