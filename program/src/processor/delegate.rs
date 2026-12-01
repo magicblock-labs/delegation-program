@@ -40,9 +40,11 @@ use crate::{
 /// - `[writable]`         owner-program delegate buffer PDA
 /// - `[writable]`         DelegationState PDA
 ///
-/// An owner program normally uses one `invoke_signed` signer group for each
-/// delegated PDA. Solana accepts at most 16 signer groups per CPI, so larger
-/// batches must be split across multiple Delegate instructions. Other
+/// In the normal owner-program CPI flow, each delegated PDA needs one signer-seed
+/// group passed to `invoke_signed`. Solana accepts at most 16 PDA signer-seed
+/// groups per CPI, so one such invocation can delegate at most 16 PDA accounts.
+/// Transaction signers whose signer privilege is forwarded into the CPI do not
+/// consume these groups, so this is not an on-chain Delegate entry limit. Other
 /// transaction limits may reduce the practical batch size.
 #[inline(never)]
 pub fn process_delegate(
