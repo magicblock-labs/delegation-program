@@ -39,6 +39,11 @@ use crate::{
 /// - `[signer, writable]` delegated account, signed by its owner program
 /// - `[writable]`         owner-program delegate buffer PDA
 /// - `[writable]`         DelegationState PDA
+///
+/// An owner program normally uses one `invoke_signed` signer group for each
+/// delegated PDA. Solana accepts at most 16 signer groups per CPI, so larger
+/// batches must be split across multiple Delegate instructions. Other
+/// transaction limits may reduce the practical batch size.
 #[inline(never)]
 pub fn process_delegate(
     accounts: &[AccountView],

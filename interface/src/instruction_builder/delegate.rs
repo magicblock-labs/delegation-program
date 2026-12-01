@@ -50,6 +50,11 @@ pub fn delegate(
 }
 
 /// Builds an instruction that atomically delegates multiple accounts to a cluster.
+///
+/// When an owner program delegates PDA accounts by CPI, each account normally
+/// needs one `invoke_signed` signer group. Solana accepts at most 16 signer
+/// groups per CPI, so larger batches must be split across multiple Delegate
+/// instructions. Other transaction limits may reduce the practical batch size.
 pub fn delegate_many(
     payer: Pubkey,
     original_owner: Pubkey,
