@@ -98,7 +98,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
     assert_eq!(delegated_account.data, payload);
     assert_eq!(delegated_account.lamports, target_rent);
     assert_eq!(state.last_commit_seq(), 1);
-    assert_eq!(state.lamports(), INITIAL_LAMPORTS);
+    assert_eq!(state.delegated_lamports(), INITIAL_LAMPORTS);
     assert_eq!(state.rent_reserve_lamports(), target_rent);
     assert_eq!(
         context.banks.get_balance(surplus_vault).await.unwrap(),
@@ -167,7 +167,7 @@ fn finalize_instruction(
         context.delegated_account,
         CommitFinalizeFromBufferArgs {
             commit_seq,
-            lamports: INITIAL_LAMPORTS,
+            delegated_lamports: INITIAL_LAMPORTS,
             allow_undelegation: false,
             payload_kind: payload_kind.value(),
         },
@@ -316,7 +316,7 @@ async fn setup_test(
         original_owner,
         rent_payer: Pubkey::new_unique(),
         delegation_slot: 0,
-        lamports: INITIAL_LAMPORTS,
+        delegated_lamports: INITIAL_LAMPORTS,
         rent_reserve_lamports: Rent::default()
             .minimum_balance(initial_data.len()),
         last_commit_seq: 0,

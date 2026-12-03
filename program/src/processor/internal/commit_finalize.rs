@@ -54,7 +54,7 @@ impl CommitStateUpdate for DiffUpdate<'_> {
 
 pub(crate) struct CommitFinalizeInput<Update> {
     pub(crate) commit_seq: u32,
-    pub(crate) lamports: u64,
+    pub(crate) delegated_lamports: u64,
     pub(crate) allow_undelegation: bool,
     pub(crate) state_update: Update,
 }
@@ -155,7 +155,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     };
 
     let (
-        previous_lamports,
+        previous_delegated_lamports,
         rent_reserve_lamports,
         previous_undelegation_requester,
         next_undelegation_requester,
@@ -178,7 +178,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
             )?
         };
         (
-            state.lamports(),
+            state.delegated_lamports(),
             state.rent_reserve_lamports(),
             previous_undelegation_requester,
             next_undelegation_requester,
@@ -204,12 +204,13 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
 
     let previous_data_len = delegated_account.data_len();
     let next_data_len = input.state_update.data_len();
-    if next_data_len != previous_data_len || input.lamports != previous_lamports
+    if next_data_len != previous_data_len
+        || input.delegated_lamports != previous_delegated_lamports
     {
         apply_account_changes(
             delegated_account,
             rent_reserve_lamports,
-            input.lamports,
+            input.delegated_lamports,
             previous_data_len,
             next_data_len,
         )?;
@@ -221,8 +222,8 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     let account_data = unsafe { delegated_account.borrow_unchecked_mut() };
     input.state_update.apply(account_data)?;
 
-    if input.lamports != previous_lamports {
-        state.lamports_mut().set(input.lamports);
+    if input.delegated_lamports != previous_delegated_lamports {
+        state.delegated_lamports_mut().set(input.delegated_lamports);
     }
     state.last_commit_seq_mut().set(input.commit_seq);
     if next_undelegation_requester != previous_undelegation_requester {

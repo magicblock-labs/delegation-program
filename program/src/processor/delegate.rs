@@ -200,7 +200,9 @@ pub fn process_delegate(
         *state.original_owner_mut() = *original_owner.address();
         *state.rent_payer_mut() = *payer.address();
         state.delegation_slot_mut().set(delegation_slot);
-        state.lamports_mut().set(delegated_account_lamports);
+        state
+            .delegated_lamports_mut()
+            .set(delegated_account_lamports);
         state.rent_reserve_lamports_mut().set(rent_reserve_lamports);
         state.last_commit_seq_mut().set(0);
         *state.undelegation_requester_mut() =

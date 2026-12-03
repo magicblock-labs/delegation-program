@@ -323,7 +323,7 @@ async fn setup_undelegate_test_with_balances(
     original_owner: Pubkey,
     requester: UndelegationRequester,
     paused: bool,
-    logical_lamports: u64,
+    delegated_lamports: u64,
     direct_base_top_up: u64,
 ) -> UndelegateTestContext {
     let mut program_test = ProgramTest::default();
@@ -427,7 +427,7 @@ async fn setup_undelegate_test_with_balances(
         surplus_vault,
         Account {
             lamports: Rent::default().minimum_balance(surplus_vault_data.len())
-                + logical_lamports
+                + delegated_lamports
                 - account_rent,
             data: surplus_vault_data,
             owner: dpi::id(),
@@ -444,7 +444,7 @@ async fn setup_undelegate_test_with_balances(
         original_owner,
         rent_payer: delegation_rent_payer,
         delegation_slot: 0,
-        lamports: logical_lamports,
+        delegated_lamports,
         rent_reserve_lamports: account_rent,
         last_commit_seq: 1,
         undelegation_requester: requester.value(),

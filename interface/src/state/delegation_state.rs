@@ -28,11 +28,26 @@ pub struct DelegationState {
     /// Slot in which this delegation was created.
     pub delegation_slot: u64,
 
-    /// Account lamports at delegation or after the latest finalization.
-    pub lamports: u64,
+    /// Lamports that are part of the delegated account state.
+    ///
+    /// This starts as the account balance at delegation and is replaced by each
+    /// finalized commit. DLP keeps enough lamports in the delegated account to
+    /// cover rent and pools the remaining balance in the cluster SurplusVault.
+    ///
+    /// Direct base-layer top-ups made after delegation are not included. Those
+    /// lamports are not considered delegated and remain on the base account.
+    pub delegated_lamports: u64,
 
-    /// Portion of the logical balance retained on base to keep the delegated
-    /// account rent-exempt. This excludes direct base-layer top-ups.
+    /// Amount of DLP-controlled lamports held in the delegated account on base
+    /// to cover rent. This does not include direct base-layer top-ups.
+    ///
+    /// For example, if the required rent grows from 10 to 15 lamports,
+    /// PrepareCommitFinalize moves 5 lamports from the SurplusVault and changes
+    /// this field from 10 to 15. If the account later shrinks and needs only 8
+    /// lamports, this field remains 15 because the extra 7 is not yet returned.
+    ///
+    /// Once shrinking returns the extra rent to the SurplusVault, this value can
+    /// be computed from the account's data length and the field can be removed.
     pub rent_reserve_lamports: u64,
 
     /// Latest finalized commit sequence number applied to the delegated account.

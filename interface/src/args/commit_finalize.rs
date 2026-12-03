@@ -6,8 +6,8 @@ pub struct CommitFinalizeArgs {
     /// Next commit sequence number for this delegated account.
     pub commit_seq: u32,
 
-    /// Account lamports on the ER after this commit.
-    pub lamports: u64,
+    /// Delegated account balance on the ER after this commit.
+    pub delegated_lamports: u64,
 
     /// Whether the validator requests undelegation after this commit.
     pub allow_undelegation: bool,

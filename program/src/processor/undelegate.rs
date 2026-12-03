@@ -49,7 +49,7 @@ pub fn process_undelegate(
         DlpError::AccountDataTooLargeForUndelegation
     );
 
-    let (state_bump, logical_lamports, rent_reserve_lamports, direct_cluster) = {
+    let (state_bump, delegated_lamports, rent_reserve_lamports, direct_cluster) = {
         // SAFETY: No account-data reference is alive yet. The canonical state
         // address authenticated below makes it distinct from the delegated
         // account, and its stored cluster binding makes it distinct from the
@@ -142,7 +142,7 @@ pub fn process_undelegate(
 
         (
             state_bump,
-            state.lamports(),
+            state.delegated_lamports(),
             state.rent_reserve_lamports(),
             cluster.challenge_config().is_none(),
         )
@@ -153,7 +153,7 @@ pub fn process_undelegate(
         if direct_cluster {
             rent_reserve_lamports
         } else {
-            logical_lamports
+            delegated_lamports
         },
         DlpError::InvalidDelegatedState
     );
@@ -163,7 +163,7 @@ pub fn process_undelegate(
         settle_exit_lamports(
             delegated_account,
             surplus_vault,
-            logical_lamports,
+            delegated_lamports,
             rent_reserve_lamports,
         )?;
     }
@@ -185,12 +185,12 @@ pub fn process_undelegate(
 fn settle_exit_lamports(
     delegated_account: &AccountView,
     surplus_vault: &AccountView,
-    logical_lamports: u64,
+    delegated_lamports: u64,
     rent_reserve_lamports: u64,
 ) -> ProgramResult {
-    match logical_lamports.cmp(&rent_reserve_lamports) {
+    match delegated_lamports.cmp(&rent_reserve_lamports) {
         core::cmp::Ordering::Greater => {
-            let payout = logical_lamports
+            let payout = delegated_lamports
                 .checked_sub(rent_reserve_lamports)
                 .ok_or(DlpError::Overflow)?;
             require_ge!(
@@ -206,7 +206,7 @@ fn settle_exit_lamports(
         }
         core::cmp::Ordering::Less => {
             let returned_reserve = rent_reserve_lamports
-                .checked_sub(logical_lamports)
+                .checked_sub(delegated_lamports)
                 .ok_or(DlpError::Overflow)?;
             delegated_account.lamports_decrement_by(returned_reserve)?;
             surplus_vault.lamports_increment_by(returned_reserve)

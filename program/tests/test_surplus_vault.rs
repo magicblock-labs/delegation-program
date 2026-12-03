@@ -155,7 +155,7 @@ async fn submit_commit(
         delegated_account,
         CommitFinalizeArgs {
             commit_seq,
-            lamports,
+            delegated_lamports: lamports,
             allow_undelegation,
             payload_kind: CommitPayloadKind::FullData.value(),
             payload: vec![],
@@ -330,7 +330,7 @@ async fn setup_pooled_transfer_test() -> PooledTransferTestContext {
             original_owner: system_program::id(),
             rent_payer,
             delegation_slot: 0,
-            lamports: if index == 0 {
+            delegated_lamports: if index == 0 {
                 account_rent + TRANSFER_LAMPORTS
             } else {
                 account_rent
