@@ -22,9 +22,12 @@ use wheels::{
 
 use crate::{
     legacy::processor::{
-        fast::utils::pda::create_pda_with_rent_exempt_lamports,
+        fast::utils::{
+            pda::create_pda_with_rent_exempt_lamports, LamportsOperation,
+        },
         utils::curve::is_on_curve_fast,
     },
+    processor::internal::validate_surplus_vault,
     requires::StandardCtx,
 };
 
@@ -36,6 +39,7 @@ use crate::{
 /// 2: `[]`                 DelegationCluster PDA
 /// 3: `[]`                 system program, required by system CPI
 /// 4: `[writable]`         cluster protocol fee vault
+/// 5: `[writable]`         cluster SurplusVault PDA
 ///
 /// The following account triplet is repeated for each encoded entry:
 /// - `[signer, writable]` delegated account, signed by its owner program
@@ -54,9 +58,9 @@ pub fn process_delegate(
     data: &[u8],
 ) -> ProgramResult {
     let (
-        [payer, original_owner, delegation_cluster, _system_program, protocol_fee_vault],
+        [payer, original_owner, delegation_cluster, _system_program, protocol_fee_vault, surplus_vault],
         account_triplets,
-    ) = require_n_accounts_with_optionals!(accounts, 5);
+    ) = require_n_accounts_with_optionals!(accounts, 6);
 
     require_signer!(payer);
 
@@ -99,8 +103,10 @@ pub fn process_delegate(
         protocol_fee_vault.address(),
         ProgramError::InvalidAccountData
     );
+    let direct_cluster = delegation_cluster_state.challenge_config().is_none();
     require!(protocol_fee_vault.is_writable(), ProgramError::Immutable);
     drop(delegation_cluster_data);
+    validate_surplus_vault(surplus_vault, delegation_cluster, true)?;
 
     let delegation_fees = DELEGATION_FEE_LAMPORTS
         .checked_mul(entries.len() as u64)
@@ -148,6 +154,31 @@ pub fn process_delegate(
         let delegation_state_bump_seed = [delegation_state_bump];
 
         let delegated_account_lamports = delegated_account.lamports();
+        let required_rent =
+            rent.try_minimum_balance(delegated_account.data_len())?;
+        let rent_reserve_lamports = if delegated_account_lamports == 0
+            && delegated_account.is_data_empty()
+        {
+            0
+        } else {
+            require_ge!(
+                delegated_account_lamports,
+                required_rent,
+                DlpError::InsufficientRent
+            );
+            required_rent
+        };
+        let surplus_lamports = if direct_cluster {
+            delegated_account_lamports
+                .checked_sub(rent_reserve_lamports)
+                .ok_or(DlpError::Overflow)?
+        } else {
+            // Fraud-proof finalization still uses its existing settlement
+            // model. It will adopt this vault when #249 migrates that path to
+            // DelegationState.
+            0
+        };
+
         create_pda_with_rent_exempt_lamports(
             delegation_state,
             &crate::fast::ID,
@@ -170,6 +201,7 @@ pub fn process_delegate(
         *state.rent_payer_mut() = *payer.address();
         state.delegation_slot_mut().set(delegation_slot);
         state.lamports_mut().set(delegated_account_lamports);
+        state.rent_reserve_lamports_mut().set(rent_reserve_lamports);
         state.last_commit_seq_mut().set(0);
         *state.undelegation_requester_mut() =
             UndelegationRequester::None.value();
@@ -198,9 +230,11 @@ pub fn process_delegate(
         }
         require_ge!(
             delegated_account.lamports(),
-            rent.try_minimum_balance(delegated_account.data_len())?,
+            required_rent,
             DlpError::InsufficientRent
         );
+        delegated_account.lamports_decrement_by(surplus_lamports)?;
+        surplus_vault.lamports_increment_by(surplus_lamports)?;
     }
 
     // One delegation session starts for each entry. Aggregate their fees into

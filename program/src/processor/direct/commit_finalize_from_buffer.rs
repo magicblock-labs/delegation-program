@@ -10,12 +10,11 @@ use crate::processor::internal::{
 /// Commit and apply one finalized StateBuffer for a Direct cluster.
 ///
 /// Accounts:
-/// 0: `[signer, writable]` current validator and lamport settlement account
+/// 0: `[signer]`           current validator
 /// 1: `[writable]`         delegated account
 /// 2: `[writable]`         DelegationState PDA
 /// 3: `[]`                 finalized StateBuffer PDA
 /// 4: `[]`                 DelegationCluster PDA
-/// 5: `[]`                 system program, required by system CPI
 #[inline(always)]
 pub fn process_commit_finalize_from_buffer(
     accounts: &[AccountView],
@@ -27,8 +26,7 @@ pub fn process_commit_finalize_from_buffer(
         delegation_state,
         state_buffer,
         delegation_cluster,
-        _system_program,
-    ] = require_n_accounts!(accounts, 6);
+    ] = require_n_accounts!(accounts, 5);
 
     require!(
         data.len() == CommitFinalizeFromBufferArgs::DATA_LEN,

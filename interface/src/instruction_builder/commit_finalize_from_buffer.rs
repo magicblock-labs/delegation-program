@@ -2,12 +2,11 @@ use solana_program::{
     instruction::{AccountMeta, Instruction},
     pubkey::Pubkey,
 };
-use solana_sdk_ids::system_program;
 use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
     compat::{Compatize, Modernize},
-    pda::{delegation_state_pda, state_buffer_pda},
+    pda::{delegation_state_pda, state_buffer_pda, surplus_vault_pda},
     CommitFinalizeFromBufferArgs, DlpV2Instruction, PrepareCommitFinalizeArgs,
 };
 
@@ -21,7 +20,7 @@ pub fn commit_finalize_from_buffer(
     Ok(Instruction {
         program_id: crate::id().modernize(),
         accounts: vec![
-            AccountMeta::new(current_validator, true),
+            AccountMeta::new_readonly(current_validator, true),
             AccountMeta::new(delegated_account, false),
             AccountMeta::new(
                 delegation_state_pda(&delegated_account.compatize())
@@ -38,7 +37,6 @@ pub fn commit_finalize_from_buffer(
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
             DlpV2Instruction::CommitFinalizeFromBuffer.to_vec(),
@@ -58,15 +56,18 @@ pub fn prepare_commit_finalize(
     Ok(Instruction {
         program_id: crate::id().modernize(),
         accounts: vec![
-            AccountMeta::new(current_validator, true),
+            AccountMeta::new_readonly(current_validator, true),
             AccountMeta::new(delegated_account, false),
-            AccountMeta::new_readonly(
+            AccountMeta::new(
                 delegation_state_pda(&delegated_account.compatize())
                     .modernize(),
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new_readonly(system_program::id(), false),
+            AccountMeta::new(
+                surplus_vault_pda(&delegation_cluster.compatize()).modernize(),
+                false,
+            ),
         ],
         data: [
             DlpV2Instruction::PrepareCommitFinalize.to_vec(),
@@ -113,8 +114,13 @@ pub fn prepare_commit_finalize_step_count(
     current_data_len: usize,
     target_data_len: usize,
 ) -> usize {
-    target_data_len
-        .saturating_sub(current_data_len)
+    let growth = target_data_len.saturating_sub(current_data_len);
+    if growth == 0 {
+        return 0;
+    }
+
+    growth
         .saturating_sub(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
         .div_ceil(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
+        .max(1)
 }

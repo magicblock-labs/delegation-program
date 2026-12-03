@@ -4,6 +4,7 @@ use crate::compat::Pubkey;
 
 pub const DELEGATION_CLUSTER_SEED: &[u8] = b"delegation-cluster";
 pub const DELEGATION_STATE_SEED: &[u8] = b"delegation-state";
+pub const SURPLUS_VAULT_SEED: &[u8] = b"surplus-vault";
 pub const OPERATOR_BOND_SEED: &[u8] = b"operator-bond";
 pub const VERIFIER_BOND_SEED: &[u8] = b"verifier-bond";
 pub const VERIFIER_REGISTRY_SEED: &[u8] = b"verifier-registry";
@@ -30,6 +31,19 @@ pub fn delegation_state_pda_with_bump(
 ) -> (Pubkey, u8) {
     Pubkey::find_program_address(
         &[DELEGATION_STATE_SEED, delegated_account.as_ref()],
+        &crate::id(),
+    )
+}
+
+pub fn surplus_vault_pda(delegation_cluster: &Pubkey) -> Pubkey {
+    surplus_vault_pda_with_bump(delegation_cluster).0
+}
+
+pub fn surplus_vault_pda_with_bump(
+    delegation_cluster: &Pubkey,
+) -> (Pubkey, u8) {
+    Pubkey::find_program_address(
+        &[SURPLUS_VAULT_SEED, delegation_cluster.as_ref()],
         &crate::id(),
     )
 }

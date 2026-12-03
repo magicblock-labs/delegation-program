@@ -10,15 +10,12 @@ use pinocchio::{
     sysvars::{rent::Rent, Sysvar},
     AccountView, Address, ProgramResult,
 };
-use pinocchio_system::instructions as system;
 use wheels::{
     layout::LayoutStorageMutUnchecked, require, require_eq, require_eq_keys,
     require_ge, require_signer,
 };
 
-use crate::{
-    apply_diff_in_place, legacy::processor::fast::utils::LamportsOperation,
-};
+use crate::apply_diff_in_place;
 
 pub(crate) trait CommitStateUpdate {
     fn data_len(&self) -> usize;
@@ -159,6 +156,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
 
     let (
         previous_lamports,
+        rent_reserve_lamports,
         previous_undelegation_requester,
         next_undelegation_requester,
     ) = {
@@ -181,6 +179,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
         };
         (
             state.lamports(),
+            state.rent_reserve_lamports(),
             previous_undelegation_requester,
             next_undelegation_requester,
         )
@@ -199,7 +198,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
 
     require_ge!(
         delegated_account.lamports(),
-        previous_lamports,
+        rent_reserve_lamports,
         DlpError::InvalidDelegatedState
     );
 
@@ -208,9 +207,8 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     if next_data_len != previous_data_len || input.lamports != previous_lamports
     {
         apply_account_changes(
-            current_validator,
             delegated_account,
-            previous_lamports,
+            rent_reserve_lamports,
             input.lamports,
             previous_data_len,
             next_data_len,
@@ -255,34 +253,38 @@ fn resolve_existing_undelegation_requester(
 #[cold]
 #[inline(never)]
 fn apply_account_changes(
-    current_validator: &AccountView,
     delegated_account: &AccountView,
-    previous_lamports: u64,
+    rent_reserve_lamports: u64,
     commit_lamports: u64,
     previous_data_len: usize,
     next_data_len: usize,
 ) -> ProgramResult {
-    if next_data_len != previous_data_len {
-        delegated_account.resize(next_data_len)?;
-    }
-    if commit_lamports != previous_lamports {
-        settle_lamports(
-            current_validator,
-            delegated_account,
-            previous_lamports,
-            commit_lamports,
-        )?;
-    }
-    // Delegate establishes rent exemption. Recheck only when this instruction
-    // can weaken it by increasing required rent or reducing the balance.
-    if next_data_len > previous_data_len || commit_lamports < previous_lamports
-    {
+    let minimum_balance = Rent::get()?.try_minimum_balance(next_data_len)?;
+
+    // Rent growth must be funded through PrepareCommitFinalize so direct base
+    // top-ups are never silently consumed as protocol rent.
+    if next_data_len > previous_data_len {
         require_ge!(
-            delegated_account.lamports(),
-            Rent::get()?.try_minimum_balance(next_data_len)?,
+            rent_reserve_lamports,
+            minimum_balance,
             DlpError::InsufficientRent
         );
     }
+    if next_data_len != previous_data_len {
+        delegated_account.resize(next_data_len)?;
+    }
+    if next_data_len != 0 || commit_lamports != 0 {
+        require_ge!(
+            commit_lamports,
+            minimum_balance,
+            DlpError::InsufficientRent
+        );
+    }
+    require_ge!(
+        delegated_account.lamports(),
+        minimum_balance,
+        DlpError::InsufficientRent
+    );
 
     Ok(())
 }
@@ -338,31 +340,4 @@ pub(crate) fn validate_commit_state(
     );
 
     Ok(())
-}
-
-#[inline(always)]
-fn settle_lamports(
-    current_validator: &AccountView,
-    delegated_account: &AccountView,
-    previous_lamports: u64,
-    commit_lamports: u64,
-) -> ProgramResult {
-    match commit_lamports.cmp(&previous_lamports) {
-        core::cmp::Ordering::Greater => system::Transfer {
-            from: current_validator,
-            to: delegated_account,
-            lamports: commit_lamports
-                .checked_sub(previous_lamports)
-                .ok_or(DlpError::Overflow)?,
-        }
-        .invoke(),
-        core::cmp::Ordering::Less => {
-            let delta = previous_lamports
-                .checked_sub(commit_lamports)
-                .ok_or(DlpError::Overflow)?;
-            delegated_account.lamports_decrement_by(delta)?;
-            current_validator.lamports_increment_by(delta)
-        }
-        core::cmp::Ordering::Equal => Ok(()),
-    }
 }

@@ -2,7 +2,6 @@ use solana_program::{
     instruction::{AccountMeta, Instruction},
     pubkey::Pubkey,
 };
-use solana_sdk_ids::system_program;
 use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
@@ -21,7 +20,7 @@ pub fn commit_finalize(
     Ok(Instruction {
         program_id: crate::id().modernize(),
         accounts: vec![
-            AccountMeta::new(current_validator, true),
+            AccountMeta::new_readonly(current_validator, true),
             AccountMeta::new(delegated_account, false),
             AccountMeta::new(
                 delegation_state_pda(&delegated_account.compatize())
@@ -29,7 +28,6 @@ pub fn commit_finalize(
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [DlpV2Instruction::CommitFinalize.to_vec(), args.encode()?]
             .concat(),

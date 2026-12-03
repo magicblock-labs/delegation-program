@@ -5,7 +5,7 @@ use solana_program::{
 
 use crate::{
     compat::{Compatize, Modernize},
-    pda::delegation_state_pda,
+    pda::{delegation_state_pda, surplus_vault_pda},
     DlpV2Instruction,
 };
 
@@ -30,6 +30,10 @@ pub fn undelegate(
             ),
             AccountMeta::new_readonly(delegation_cluster, false),
             AccountMeta::new(delegation_rent_payer, false),
+            AccountMeta::new(
+                surplus_vault_pda(&delegation_cluster.compatize()).modernize(),
+                false,
+            ),
         ],
         data: DlpV2Instruction::Undelegate.to_vec(),
     }

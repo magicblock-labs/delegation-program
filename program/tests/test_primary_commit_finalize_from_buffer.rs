@@ -6,9 +6,13 @@ use dpi::{
         close_state_buffer, commit_finalize_from_buffer,
         prepare_commit_finalize_instructions, write_state_buffer,
     },
-    pda::{delegation_cluster_pda, delegation_state_pda, state_buffer_pda},
+    pda::{
+        delegation_cluster_pda, delegation_state_pda, state_buffer_pda,
+        surplus_vault_pda, SURPLUS_VAULT_SEED,
+    },
     CommitFinalizeFromBufferArgs, CommitPayloadKind, DelegationCluster,
-    DelegationState, StateBuffer, UndelegationRequester, WriteStateBufferArgs,
+    DelegationState, StateBuffer, SurplusVault, UndelegationRequester,
+    WriteStateBufferArgs,
 };
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,
@@ -42,6 +46,11 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
     let payload = (0..target_len)
         .map(|index| (index % u8::MAX as usize) as u8)
         .collect::<Vec<_>>();
+    let surplus_vault = surplus_vault_pda(&context.delegation_cluster);
+    let surplus_vault_lamports =
+        context.banks.get_balance(surplus_vault).await.unwrap();
+    let initial_rent = Rent::default().minimum_balance(initial_data.len());
+    let target_rent = Rent::default().minimum_balance(target_len);
 
     upload_payload(&context, 1, &payload).await;
 
@@ -87,8 +96,14 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
         .unwrap();
 
     assert_eq!(delegated_account.data, payload);
+    assert_eq!(delegated_account.lamports, target_rent);
     assert_eq!(state.last_commit_seq(), 1);
     assert_eq!(state.lamports(), INITIAL_LAMPORTS);
+    assert_eq!(state.rent_reserve_lamports(), target_rent);
+    assert_eq!(
+        context.banks.get_balance(surplus_vault).await.unwrap(),
+        surplus_vault_lamports - (target_rent - initial_rent)
+    );
     assert!(StateBuffer::decode(&buffer_account.data)
         .unwrap()
         .finalized());
@@ -238,7 +253,7 @@ async fn setup_test(
     program_test.add_account(
         delegated_account,
         Account {
-            lamports: INITIAL_LAMPORTS,
+            lamports: Rent::default().minimum_balance(initial_data.len()),
             data: initial_data.to_vec(),
             owner: dpi::id(),
             executable: false,
@@ -270,6 +285,29 @@ async fn setup_test(
         },
     );
 
+    let surplus_vault = surplus_vault_pda(&delegation_cluster);
+    let (_, surplus_vault_bump) = Pubkey::find_program_address(
+        &[SURPLUS_VAULT_SEED, delegation_cluster.as_ref()],
+        &dpi::id(),
+    );
+    let surplus_vault_data = SurplusVault {
+        discriminator: SurplusVault::DISCRIMINATOR,
+        bump: surplus_vault_bump,
+        delegation_cluster,
+    }
+    .encode()
+    .unwrap();
+    program_test.add_account(
+        surplus_vault,
+        Account {
+            lamports: 10 * LAMPORTS_PER_SOL,
+            data: surplus_vault_data,
+            owner: dpi::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
     let state_data = DelegationState {
         discriminator: DelegationState::DISCRIMINATOR,
         bump: state_bump,
@@ -279,6 +317,8 @@ async fn setup_test(
         rent_payer: Pubkey::new_unique(),
         delegation_slot: 0,
         lamports: INITIAL_LAMPORTS,
+        rent_reserve_lamports: Rent::default()
+            .minimum_balance(initial_data.len()),
         last_commit_seq: 0,
         undelegation_requester: UndelegationRequester::None.value(),
     }

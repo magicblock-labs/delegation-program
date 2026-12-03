@@ -200,6 +200,9 @@ pub enum DlpError {
     #[error("StateBuffer is still required by a live commitment")]
     StateBufferInUse = 58,
 
+    #[error("Cluster surplus vault cannot cover the requested balance")]
+    InsufficientSurplusVaultBalance = 59,
+
     #[error("An infallible error is encountered possibly due to logic error")]
     InfallibleError = 100,
 }

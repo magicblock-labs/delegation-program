@@ -1,7 +1,7 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::DELEGATION_STATE_SEED, DelegationCluster,
-    DelegationState, PrepareCommitFinalizeArgs, StateBuffer,
+    DelegationState, PrepareCommitFinalizeArgs, StateBuffer, SurplusVault,
 };
 use pinocchio::{
     address::{address_eq, PDA_MARKER},
@@ -9,14 +9,17 @@ use pinocchio::{
     sysvars::{rent::Rent, Sysvar},
     AccountView, ProgramResult,
 };
-use pinocchio_system::instructions as system;
 use wheels::{
     layout::Decodable, require, require_ge, require_le, require_n_accounts,
     require_owned_by, require_signer,
 };
 
-use crate::processor::internal::{
-    validate_commit_state, validate_direct_cluster_policy,
+use crate::{
+    legacy::processor::fast::utils::LamportsOperation,
+    processor::internal::{
+        validate_commit_state, validate_direct_cluster_policy,
+        validate_surplus_vault,
+    },
 };
 
 /// Grow a delegated account by one runtime-permitted step before finalization.
@@ -25,11 +28,11 @@ use crate::processor::internal::{
 /// target size exceeds one growth step.
 ///
 /// Accounts:
-/// 0: `[signer, writable]` current validator and rent payer
+/// 0: `[signer]`           current validator
 /// 1: `[writable]`         delegated account
-/// 2: `[]`                 DelegationState PDA
+/// 2: `[writable]`         DelegationState PDA
 /// 3: `[]`                 DelegationCluster PDA
-/// 4: `[]`                 system program, required by system CPI
+/// 4: `[writable]`         cluster SurplusVault PDA
 #[inline(never)]
 pub fn process_prepare_commit_finalize(
     accounts: &[AccountView],
@@ -40,11 +43,10 @@ pub fn process_prepare_commit_finalize(
         delegated_account,
         delegation_state,
         delegation_cluster,
-        _system_program,
+        surplus_vault,
     ] = require_n_accounts!(accounts, 5);
 
     require_signer!(current_validator);
-    require!(current_validator.is_writable(), ProgramError::Immutable);
     require_owned_by!(delegated_account, &crate::fast::ID);
     require!(delegated_account.is_writable(), ProgramError::Immutable);
 
@@ -72,43 +74,49 @@ pub fn process_prepare_commit_finalize(
         false
     );
     validate_commit_state(delegation_cluster, &state, args.commit_seq())?;
-    let previous_lamports = state.lamports();
+    let rent_reserve_lamports = state.rent_reserve_lamports();
     drop(state_data);
 
     let cluster_data = delegation_cluster.try_borrow()?;
     let cluster = DelegationCluster::decode(cluster_data.as_ref())?;
     validate_direct_cluster_policy(current_validator, &cluster)?;
     drop(cluster_data);
+    validate_surplus_vault(surplus_vault, delegation_cluster, true)?;
 
     require_ge!(
         delegated_account.lamports(),
-        previous_lamports,
+        rent_reserve_lamports,
         DlpError::InvalidDelegatedState
     );
 
     let target_data_len = args.target_data_len() as usize;
-    if delegated_account.data_len() >= target_data_len {
-        return Ok(());
+    let rent = Rent::get()?;
+    let target_rent = rent.try_minimum_balance(target_data_len)?;
+    if target_rent > rent_reserve_lamports {
+        let additional_rent = target_rent
+            .checked_sub(rent_reserve_lamports)
+            .ok_or(DlpError::Overflow)?;
+        require_ge!(
+            surplus_vault.lamports(),
+            rent.try_minimum_balance(SurplusVault::DATA_LEN)?
+                .checked_add(additional_rent)
+                .ok_or(DlpError::Overflow)?,
+            DlpError::InsufficientSurplusVaultBalance
+        );
+        surplus_vault.lamports_decrement_by(additional_rent)?;
+        delegated_account.lamports_increment_by(additional_rent)?;
+        DelegationState::decode_mut(delegation_state)?
+            .rent_reserve_lamports_mut()
+            .set(target_rent);
     }
 
-    delegated_account.resize(
-        delegated_account
-            .data_len()
-            .saturating_add(pinocchio::account::MAX_PERMITTED_DATA_INCREASE)
-            .min(target_data_len),
-    )?;
-
-    let minimum_balance =
-        Rent::get()?.try_minimum_balance(delegated_account.data_len())?;
-    if delegated_account.lamports() < minimum_balance {
-        system::Transfer {
-            from: current_validator,
-            to: delegated_account,
-            lamports: minimum_balance
-                .checked_sub(delegated_account.lamports())
-                .ok_or(DlpError::Overflow)?,
-        }
-        .invoke()?;
+    if delegated_account.data_len() < target_data_len {
+        delegated_account.resize(
+            delegated_account
+                .data_len()
+                .saturating_add(pinocchio::account::MAX_PERMITTED_DATA_INCREASE)
+                .min(target_data_len),
+        )?;
     }
 
     Ok(())

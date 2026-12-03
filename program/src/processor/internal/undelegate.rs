@@ -17,6 +17,7 @@ pub(crate) fn return_account_to_owner(
     delegated_account: &AccountView,
     owner_program: &AccountView,
     delegation_state: &AccountView,
+    surplus_vault: &AccountView,
     delegation_state_bump: u8,
 ) -> ProgramResult {
     let account_lamports = delegated_account.lamports();
@@ -77,9 +78,13 @@ pub(crate) fn return_account_to_owner(
                     false,
                     true,
                 ),
+                // Include the read-only source of the pre-callback settlement
+                // so the runtime sees a balanced CPI account set. The owner
+                // program cannot modify the cluster vault.
+                InstructionAccount::new(surplus_vault.address(), false, false),
             ],
         },
-        &[delegated_account, delegation_state],
+        &[delegated_account, delegation_state, surplus_vault],
         &signers,
     )?;
 

@@ -31,6 +31,10 @@ pub struct DelegationState {
     /// Account lamports at delegation or after the latest finalization.
     pub lamports: u64,
 
+    /// Portion of the logical balance retained on base to keep the delegated
+    /// account rent-exempt. This excludes direct base-layer top-ups.
+    pub rent_reserve_lamports: u64,
+
     /// Latest finalized commit sequence number applied to the delegated account.
     pub last_commit_seq: u32,
 

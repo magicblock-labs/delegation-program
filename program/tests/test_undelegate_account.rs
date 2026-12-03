@@ -5,9 +5,9 @@ use dpi::{
     instruction_builder::undelegate,
     pda::{
         delegation_cluster_pda, delegation_state_pda,
-        delegation_state_pda_from_bump,
+        delegation_state_pda_from_bump, surplus_vault_pda, SURPLUS_VAULT_SEED,
     },
-    DelegationCluster, DelegationState, UndelegationRequester,
+    DelegationCluster, DelegationState, SurplusVault, UndelegationRequester,
 };
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
@@ -34,6 +34,7 @@ const OWNER_PROGRAM_ID: Pubkey =
 const ACCOUNT_DATA: &[u8] = b"finalized account state";
 const ACCOUNT_SEED: &[u8] = b"undelegate-account-test";
 const ACCOUNT_LAMPORTS: u64 = LAMPORTS_PER_SOL;
+const DIRECT_BASE_TOP_UP: u64 = 10_000;
 
 struct UndelegateTestContext {
     banks: BanksClient,
@@ -135,6 +136,68 @@ async fn test_undelegate_empty_system_account_without_callback() {
     assert_eq!(delegated_account.owner, system_program::id());
     assert!(delegated_account.data.is_empty());
     assert_eq!(delegated_account.lamports, ACCOUNT_LAMPORTS);
+}
+
+#[tokio::test]
+async fn test_undelegate_preserves_direct_base_top_up() {
+    let context = setup_undelegate_test_with_balances(
+        ACCOUNT_DATA.to_vec(),
+        OWNER_PROGRAM_ID,
+        UndelegationRequester::Validator,
+        false,
+        ACCOUNT_LAMPORTS,
+        DIRECT_BASE_TOP_UP,
+    )
+    .await;
+
+    submit_undelegate(&context, &context.current_validator)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        context
+            .banks
+            .get_account(context.delegated_account)
+            .await
+            .unwrap()
+            .unwrap()
+            .lamports,
+        ACCOUNT_LAMPORTS + DIRECT_BASE_TOP_UP
+    );
+}
+
+#[tokio::test]
+async fn test_undelegate_zero_surplus_round_trip() {
+    let account_rent = Rent::default().minimum_balance(ACCOUNT_DATA.len());
+    let context = setup_undelegate_test_with_balances(
+        ACCOUNT_DATA.to_vec(),
+        OWNER_PROGRAM_ID,
+        UndelegationRequester::Validator,
+        false,
+        account_rent,
+        0,
+    )
+    .await;
+    let surplus_vault = surplus_vault_pda(&context.delegation_cluster);
+    let vault_lamports =
+        context.banks.get_balance(surplus_vault).await.unwrap();
+
+    submit_undelegate(&context, &context.current_validator)
+        .await
+        .unwrap();
+
+    assert_eq!(
+        context
+            .banks
+            .get_balance(context.delegated_account)
+            .await
+            .unwrap(),
+        account_rent
+    );
+    assert_eq!(
+        context.banks.get_balance(surplus_vault).await.unwrap(),
+        vault_lamports
+    );
 }
 
 #[tokio::test]
@@ -244,6 +307,25 @@ async fn setup_undelegate_test(
     requester: UndelegationRequester,
     paused: bool,
 ) -> UndelegateTestContext {
+    setup_undelegate_test_with_balances(
+        account_data,
+        original_owner,
+        requester,
+        paused,
+        ACCOUNT_LAMPORTS,
+        0,
+    )
+    .await
+}
+
+async fn setup_undelegate_test_with_balances(
+    account_data: Vec<u8>,
+    original_owner: Pubkey,
+    requester: UndelegationRequester,
+    paused: bool,
+    logical_lamports: u64,
+    direct_base_top_up: u64,
+) -> UndelegateTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
     program_test.add_program("delegation_program", dpi::ID, None);
@@ -293,10 +375,11 @@ async fn setup_undelegate_test(
             rent_epoch: 0,
         },
     );
+    let account_rent = Rent::default().minimum_balance(account_data.len());
     program_test.add_account(
         delegated_account,
         Account {
-            lamports: ACCOUNT_LAMPORTS,
+            lamports: account_rent + direct_base_top_up,
             data: account_data,
             owner: dpi::id(),
             executable: false,
@@ -328,6 +411,31 @@ async fn setup_undelegate_test(
         },
     );
 
+    let surplus_vault = surplus_vault_pda(&delegation_cluster);
+    let (_, surplus_vault_bump) = Pubkey::find_program_address(
+        &[SURPLUS_VAULT_SEED, delegation_cluster.as_ref()],
+        &dpi::id(),
+    );
+    let surplus_vault_data = SurplusVault {
+        discriminator: SurplusVault::DISCRIMINATOR,
+        bump: surplus_vault_bump,
+        delegation_cluster,
+    }
+    .encode()
+    .unwrap();
+    program_test.add_account(
+        surplus_vault,
+        Account {
+            lamports: Rent::default().minimum_balance(surplus_vault_data.len())
+                + logical_lamports
+                - account_rent,
+            data: surplus_vault_data,
+            owner: dpi::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
     let state_data = DelegationState {
         discriminator: DelegationState::DISCRIMINATOR,
         bump: state_bump,
@@ -336,7 +444,8 @@ async fn setup_undelegate_test(
         original_owner,
         rent_payer: delegation_rent_payer,
         delegation_slot: 0,
-        lamports: ACCOUNT_LAMPORTS,
+        lamports: logical_lamports,
+        rent_reserve_lamports: account_rent,
         last_commit_seq: 1,
         undelegation_requester: requester.value(),
     }

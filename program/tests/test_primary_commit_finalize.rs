@@ -3,9 +3,12 @@ use delegation_program_interface as dpi;
 use dpi::{
     diff::compute_diff,
     instruction_builder::commit_finalize,
-    pda::{delegation_cluster_pda, delegation_state_pda},
+    pda::{
+        delegation_cluster_pda, delegation_state_pda, surplus_vault_pda,
+        SURPLUS_VAULT_SEED,
+    },
     CommitFinalizeArgs, CommitPayloadKind, DelegationCluster, DelegationState,
-    UndelegationRequester,
+    SurplusVault, UndelegationRequester,
 };
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,
@@ -23,7 +26,7 @@ use solana_sdk::{
 use solana_sdk_ids::system_program;
 use wheels::layout::{Decodable, Encodable};
 
-const INITIAL_DATA: &[u8] = b"initial account data";
+const INITIAL_DATA: &[u8] = b"initial account data...........";
 const FULL_DATA: &[u8] = b"complete committed account data";
 const INITIAL_LAMPORTS: u64 = LAMPORTS_PER_SOL;
 
@@ -72,7 +75,10 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
         let state = DelegationState::decode(&state_account.data).unwrap();
 
         assert_eq!(account.data, FULL_DATA);
-        assert_eq!(account.lamports, INITIAL_LAMPORTS + 500);
+        assert_eq!(
+            account.lamports,
+            Rent::default().minimum_balance(INITIAL_DATA.len())
+        );
         assert_eq!(state.last_commit_seq(), 1);
         assert_eq!(state.lamports(), INITIAL_LAMPORTS + 500);
         assert_eq!(
@@ -81,7 +87,7 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
         );
     }
 
-    let changed_data = b"complete changed account data and tail";
+    let changed_data = b"complete changed account data!!";
     submit_commit(
         &context,
         &context.current_validator,
@@ -111,7 +117,10 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
     let state = DelegationState::decode(&state_account.data).unwrap();
 
     assert_eq!(account.data, changed_data);
-    assert_eq!(account.lamports, INITIAL_LAMPORTS + 300);
+    assert_eq!(
+        account.lamports,
+        Rent::default().minimum_balance(INITIAL_DATA.len())
+    );
     assert_eq!(state.last_commit_seq(), 2);
     assert_eq!(state.lamports(), INITIAL_LAMPORTS + 300);
     assert_eq!(
@@ -266,6 +275,29 @@ async fn test_commit_finalize_rejects_out_of_order_commit() {
 }
 
 #[tokio::test]
+async fn test_commit_finalize_requires_rent_to_be_prepared_before_growth() {
+    let context =
+        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+    let result = submit_commit(
+        &context,
+        &context.current_validator,
+        CommitFinalizeArgs {
+            commit_seq: 1,
+            lamports: INITIAL_LAMPORTS,
+            allow_undelegation: false,
+            payload_kind: CommitPayloadKind::FullData.value(),
+            payload: vec![1; INITIAL_DATA.len() + 1],
+        },
+    )
+    .await;
+
+    assert_custom_error(
+        result.unwrap_err(),
+        dpi::error::DlpError::InsufficientRent,
+    );
+}
+
+#[tokio::test]
 async fn test_commit_finalize_rejects_challenge_cluster() {
     let context =
         setup_commit_finalize_test(true, UndelegationRequester::None).await;
@@ -375,7 +407,7 @@ async fn setup_commit_finalize_test(
     program_test.add_account(
         delegated_account,
         Account {
-            lamports: INITIAL_LAMPORTS,
+            lamports: Rent::default().minimum_balance(INITIAL_DATA.len()),
             data: INITIAL_DATA.to_vec(),
             owner: dpi::id(),
             executable: false,
@@ -420,6 +452,31 @@ async fn setup_commit_finalize_test(
         },
     );
 
+    let surplus_vault = surplus_vault_pda(&delegation_cluster);
+    let (_, surplus_vault_bump) = Pubkey::find_program_address(
+        &[SURPLUS_VAULT_SEED, delegation_cluster.as_ref()],
+        &dpi::id(),
+    );
+    let surplus_vault_data = SurplusVault {
+        discriminator: SurplusVault::DISCRIMINATOR,
+        bump: surplus_vault_bump,
+        delegation_cluster,
+    }
+    .encode()
+    .unwrap();
+    program_test.add_account(
+        surplus_vault,
+        Account {
+            lamports: Rent::default().minimum_balance(surplus_vault_data.len())
+                + INITIAL_LAMPORTS
+                - Rent::default().minimum_balance(INITIAL_DATA.len()),
+            data: surplus_vault_data,
+            owner: dpi::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
     let state_data = DelegationState {
         discriminator: DelegationState::DISCRIMINATOR,
         bump: state_bump,
@@ -429,6 +486,8 @@ async fn setup_commit_finalize_test(
         rent_payer: Pubkey::new_unique(),
         delegation_slot: 0,
         lamports: INITIAL_LAMPORTS,
+        rent_reserve_lamports: Rent::default()
+            .minimum_balance(INITIAL_DATA.len()),
         last_commit_seq: 0,
         undelegation_requester: undelegation_requester.value(),
     }
