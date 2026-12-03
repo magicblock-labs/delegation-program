@@ -86,8 +86,8 @@ pub fn process_prepare_commit_finalize(
     let cluster_data = delegation_cluster.try_borrow()?;
     let cluster = DelegationCluster::decode(cluster_data.as_ref())?;
     validate_direct_cluster_policy(current_validator, &cluster)?;
+    validate_surplus_vault(surplus_vault, &cluster, true)?;
     drop(cluster_data);
-    validate_surplus_vault(surplus_vault, delegation_cluster, true)?;
 
     require_ge!(
         delegated_account.lamports(),

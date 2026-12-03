@@ -64,6 +64,22 @@ impl DelegationState {
     pub const DISCRIMINATOR: [u8; 8] = *b"v2delst0";
     pub const MAX_SEEDS: usize = 8;
     pub const MAX_SEED_LEN: usize = 32;
+
+    /// Delegated lamports available above the account's rent reserve.
+    ///
+    /// A valid delegation state always has at least its cached rent reserve.
+    pub const fn surplus_lamports(&self) -> u64 {
+        self.delegated_lamports - self.rent_reserve_lamports
+    }
+}
+
+impl DelegationStateView<'_> {
+    /// Delegated lamports available above the account's rent reserve.
+    ///
+    /// A valid delegation state always has at least its cached rent reserve.
+    pub fn surplus_lamports(&self) -> u64 {
+        self.delegated_lamports() - self.rent_reserve_lamports()
+    }
 }
 
 /// Identifies who requested that a delegated account be undelegated.

@@ -105,8 +105,8 @@ pub fn process_delegate(
     );
     let direct_cluster = delegation_cluster_state.challenge_config().is_none();
     require!(protocol_fee_vault.is_writable(), ProgramError::Immutable);
+    validate_surplus_vault(surplus_vault, &delegation_cluster_state, true)?;
     drop(delegation_cluster_data);
-    validate_surplus_vault(surplus_vault, delegation_cluster, true)?;
 
     let delegation_fees = DELEGATION_FEE_LAMPORTS
         .checked_mul(entries.len() as u64)

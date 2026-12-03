@@ -74,6 +74,7 @@ async fn test_init_challenge_delegation_cluster() {
     assert_eq!(*cluster.protocol_fee_vault(), fees_vault_pda());
 
     let surplus_vault = surplus_vault_pda(&delegation_cluster);
+    assert_eq!(*cluster.surplus_vault(), surplus_vault);
     let surplus_vault_account =
         banks.get_account(surplus_vault).await.unwrap().unwrap();
     let vault = SurplusVault::decode(&surplus_vault_account.data).unwrap();
@@ -83,7 +84,6 @@ async fn test_init_challenge_delegation_cluster() {
     );
     assert_eq!(vault.discriminator(), SurplusVault::DISCRIMINATOR);
     assert_eq!(vault.bump(), expected_vault_bump);
-    assert_eq!(*vault.delegation_cluster(), delegation_cluster);
 
     let expected_config = args.challenge_config.as_ref().unwrap();
     assert_eq!(*challenge_config.resolver(), expected_config.resolver);

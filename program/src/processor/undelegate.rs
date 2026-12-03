@@ -139,6 +139,7 @@ pub fn process_undelegate(
             current_validator.address(),
             DlpError::InvalidAuthority
         );
+        validate_surplus_vault(surplus_vault, &cluster, true)?;
 
         (
             state_bump,
@@ -158,7 +159,6 @@ pub fn process_undelegate(
         DlpError::InvalidDelegatedState
     );
 
-    validate_surplus_vault(surplus_vault, delegation_cluster, true)?;
     if direct_cluster {
         settle_exit_lamports(
             delegated_account,

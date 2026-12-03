@@ -461,6 +461,7 @@ async fn setup_commit_finalize_test(
         },
     );
 
+    let surplus_vault = surplus_vault_pda(&delegation_cluster);
     let cluster_data = DelegationCluster {
         discriminator: DelegationCluster::DISCRIMINATOR,
         bump: cluster_bump,
@@ -470,6 +471,7 @@ async fn setup_commit_finalize_test(
         current_validator: current_validator.pubkey(),
         paused: false,
         protocol_fee_vault: Pubkey::new_unique(),
+        surplus_vault,
         challenge_config: challenge_enabled.then(|| dpi::ChallengeConfig {
             resolver: Pubkey::new_unique(),
             min_operator_bond: 1,
@@ -498,7 +500,6 @@ async fn setup_commit_finalize_test(
         },
     );
 
-    let surplus_vault = surplus_vault_pda(&delegation_cluster);
     let (_, surplus_vault_bump) = Pubkey::find_program_address(
         &[SURPLUS_VAULT_SEED, delegation_cluster.as_ref()],
         &dpi::id(),
@@ -506,7 +507,6 @@ async fn setup_commit_finalize_test(
     let surplus_vault_data = SurplusVault {
         discriminator: SurplusVault::DISCRIMINATOR,
         bump: surplus_vault_bump,
-        delegation_cluster,
     }
     .encode()
     .unwrap();

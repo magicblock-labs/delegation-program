@@ -1,11 +1,11 @@
 use wheels::fixed_offset_layout;
 
-use crate::compat::Pubkey;
-
 /// PDA: `["surplus-vault", delegation_cluster]`.
 ///
 /// Holds spendable lamports for every account delegated to one cluster. Its
 /// own rent-exempt balance is not part of the cluster's spendable liquidity.
+/// The cluster stores this account's canonical address, so the vault does not
+/// repeat the cluster key in account data.
 ///
 /// # Design rationale
 ///
@@ -24,11 +24,8 @@ pub struct SurplusVault {
     /// Account type marker.
     pub discriminator: [u8; 8],
 
-    /// Canonical PDA bump for this account.
+    /// Canonical PDA bump, retained for future instructions that may sign as the vault.
     pub bump: u8,
-
-    /// Cluster whose delegated-account surplus is pooled in this vault.
-    pub delegation_cluster: Pubkey,
 }
 
 impl SurplusVault {

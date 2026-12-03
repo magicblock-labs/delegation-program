@@ -71,6 +71,13 @@ pub fn process_init_delegation_cluster(
         true,
         StandardCtx::new("delegation cluster"),
     )?;
+    let surplus_vault_bump = require_uninitialized_pda(
+        surplus_vault,
+        &[SURPLUS_VAULT_SEED, delegation_cluster.address().as_ref()],
+        &crate::fast::ID,
+        true,
+        StandardCtx::new("surplus vault"),
+    )?;
 
     let challenge_config = challenge_config.map(|config| ChallengeConfig {
         resolver: *config.resolver(),
@@ -115,17 +122,11 @@ pub fn process_init_delegation_cluster(
         current_validator: *args.current_validator(),
         paused: false,
         protocol_fee_vault: fees_vault_pda(),
+        surplus_vault: *surplus_vault.address(),
         challenge_config,
     }
     .encode_to(delegation_cluster.try_borrow_mut()?.as_mut())?;
 
-    let surplus_vault_bump = require_uninitialized_pda(
-        surplus_vault,
-        &[SURPLUS_VAULT_SEED, delegation_cluster.address().as_ref()],
-        &crate::fast::ID,
-        true,
-        StandardCtx::new("surplus vault"),
-    )?;
     create_pda(
         surplus_vault,
         &crate::fast::ID,
@@ -140,7 +141,6 @@ pub fn process_init_delegation_cluster(
     SurplusVault {
         discriminator: SurplusVault::DISCRIMINATOR,
         bump: surplus_vault_bump,
-        delegation_cluster: *delegation_cluster.address(),
     }
     .encode_to(surplus_vault.try_borrow_mut()?.as_mut())?;
 
