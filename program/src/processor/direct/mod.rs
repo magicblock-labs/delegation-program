@@ -8,6 +8,11 @@
 //! Shared mutations such as resizing and rent movement belong in
 //! `PrepareCommitFinalize`. Commits for the same delegated account still
 //! serialize through that account and its `DelegationState`.
+//!
+//! `SurplusVault` is intentionally separate from `DelegationCluster`. This
+//! separation further improves parallelism: `PrepareCommitFinalize`, `Delegate`,
+//! and `Undelegate` can update shared liquidity without write-locking the cluster
+//! and blocking otherwise independent steady-state commits.
 
 mod commit_finalize;
 mod commit_finalize_from_buffer;
