@@ -95,7 +95,6 @@ pub fn process_delegate(
         ProgramError::InvalidAccountData
     );
     require_eq_keys!(
-        @no_key_logs;
         delegation_cluster_state.protocol_fee_vault(),
         protocol_fee_vault.address(),
         ProgramError::InvalidAccountData
