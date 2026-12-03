@@ -11,12 +11,19 @@ use crate::{
 };
 
 /// Builds a direct-cluster commit that consumes a finalized StateBuffer.
+///
+/// The account must already have the committed data length. This steady-state
+/// path keeps cluster-wide accounts read-only or absent so commits for different
+/// delegated accounts in the same cluster can execute in parallel. Use
+/// `PrepareCommitFinalize` before this instruction when the size changes.
 pub fn commit_finalize_from_buffer(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
     delegated_account: Pubkey,
     args: CommitFinalizeFromBufferArgs,
 ) -> Result<Instruction, DataLayoutError> {
+    // CHECKPOINT: Do not add a writable cluster-wide account to this path.
+    // Its absence is what preserves parallel commits across delegated accounts.
     Ok(Instruction {
         program_id: crate::id().modernize(),
         accounts: vec![
@@ -47,6 +54,10 @@ pub fn commit_finalize_from_buffer(
 }
 
 /// Builds one resize step to run before finalizing an account update.
+///
+/// This instruction owns the rare resize and rent mutations so the steady-state
+/// `CommitFinalize*` paths can keep cluster-wide accounts read-only and finalize
+/// different delegated accounts in parallel.
 pub fn prepare_commit_finalize(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,

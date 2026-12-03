@@ -201,9 +201,11 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     );
 
     let next_data_len = input.state_update.data_len();
-    // PrepareCommitFinalize owns every resize and keeps the cached reserve in
-    // sync. Finalization can therefore reject an unprepared size change without
-    // fetching Rent on this hot path.
+    // CHECKPOINT: Parallel finalization across different delegated accounts is
+    // a core design goal. Do not move resizing, rent movement, or any other
+    // cluster-wide write into CommitFinalize*. PrepareCommitFinalize owns those
+    // mutations so this hot path needs only account-local writes and a read-only
+    // DelegationCluster.
     require_eq!(
         next_data_len,
         delegated_account.data_len(),

@@ -11,12 +11,19 @@ use crate::{
 };
 
 /// Builds a direct-cluster commit that carries its payload inline.
+///
+/// The account must already have the committed data length. This steady-state
+/// path keeps cluster-wide accounts read-only or absent so commits for different
+/// delegated accounts in the same cluster can execute in parallel. Use
+/// `PrepareCommitFinalize` before this instruction when the size changes.
 pub fn commit_finalize(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
     delegated_account: Pubkey,
     args: CommitFinalizeArgs,
 ) -> Result<Instruction, DataLayoutError> {
+    // CHECKPOINT: Do not add a writable cluster-wide account to this path.
+    // Its absence is what preserves parallel commits across delegated accounts.
     Ok(Instruction {
         program_id: crate::id().modernize(),
         accounts: vec![

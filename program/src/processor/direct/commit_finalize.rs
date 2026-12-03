@@ -9,6 +9,11 @@ use crate::processor::internal::{
 
 /// Commit and immediately apply one state update for a Direct cluster.
 ///
+/// The delegated account must already have the committed data length. Keeping
+/// resizing and rent movement in `PrepareCommitFinalize` allows this path to
+/// leave every cluster-wide account read-only, so different delegated accounts
+/// in the same cluster can finalize in parallel.
+///
 /// Accounts:
 /// 0: `[signer]`           current validator
 /// 1: `[writable]`         delegated account

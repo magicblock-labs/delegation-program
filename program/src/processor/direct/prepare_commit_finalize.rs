@@ -28,6 +28,11 @@ use crate::{
 /// Every successful call keeps the cached rent reserve synchronized with the
 /// account's resulting data length.
 ///
+/// Separating this rare shared mutation from `CommitFinalize*` is also a core
+/// design goal: the steady-state commit paths keep cluster-wide accounts
+/// read-only or absent, allowing different delegated accounts in one cluster to
+/// finalize in parallel.
+///
 /// Accounts:
 /// 0: `[signer]`           current validator
 /// 1: `[writable]`         delegated account

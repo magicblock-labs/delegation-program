@@ -35,11 +35,11 @@ pub enum DlpV2Instruction {
     ResolveDispute = 111,
     /// Delegates one or more accounts to one delegation cluster.
     Delegate = 112,
-    /// Commits and immediately applies inline state for a Direct cluster.
+    /// Applies prepared inline state through the parallel Direct-cluster hot path.
     CommitFinalize = 113,
-    /// Commits and applies state from a finalized buffer for a Direct cluster.
+    /// Applies a prepared StateBuffer through the parallel Direct-cluster hot path.
     CommitFinalizeFromBuffer = 114,
-    /// Grows a delegated account by one step before a large direct finalization.
+    /// Handles resize and rent changes outside the parallel commit hot path.
     PrepareCommitFinalize = 115,
     /// Returns a delegated account to its original owner.
     Undelegate = 116,
