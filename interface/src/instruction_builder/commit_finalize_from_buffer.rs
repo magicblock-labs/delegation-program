@@ -46,7 +46,7 @@ pub fn commit_finalize_from_buffer(
     })
 }
 
-/// Builds one growth step to run before finalizing a large account update.
+/// Builds one resize step to run before finalizing an account update.
 pub fn prepare_commit_finalize(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
@@ -77,7 +77,7 @@ pub fn prepare_commit_finalize(
     })
 }
 
-/// Builds every growth step needed before finalizing `target_data_len`.
+/// Builds every resize step needed before finalizing `target_data_len`.
 pub fn prepare_commit_finalize_instructions(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
@@ -107,20 +107,19 @@ pub fn prepare_commit_finalize_instructions(
     Ok(instructions)
 }
 
-/// Returns the growth instructions needed before finalization.
-///
-/// The final instruction can perform one runtime-permitted growth step itself.
+/// Returns the resize instructions needed before finalization.
 pub fn prepare_commit_finalize_step_count(
     current_data_len: usize,
     target_data_len: usize,
 ) -> usize {
+    if target_data_len < current_data_len {
+        return 1;
+    }
+
     let growth = target_data_len.saturating_sub(current_data_len);
     if growth == 0 {
         return 0;
     }
 
-    growth
-        .saturating_sub(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
-        .div_ceil(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
-        .max(1)
+    growth.div_ceil(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
 }

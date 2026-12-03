@@ -30,24 +30,27 @@ pub struct DelegationState {
 
     /// Lamports that are part of the delegated account state.
     ///
-    /// This starts as the account balance at delegation and is replaced by each
-    /// finalized commit. DLP keeps enough lamports in the delegated account to
-    /// cover rent and pools the remaining balance in the cluster SurplusVault.
+    /// This starts as the account balance when delegation completes and is
+    /// updated by each finalized commit. It includes any funding performed
+    /// before delegation completes, including the rent DLP adds to an empty,
+    /// zero-lamport account. DLP keeps enough lamports in the delegated account
+    /// to cover rent and pools the remaining balance in the cluster SurplusVault.
     ///
     /// Direct base-layer top-ups made after delegation are not included. Those
     /// lamports are not considered delegated and remain on the base account.
     pub delegated_lamports: u64,
 
-    /// Amount of DLP-controlled lamports held in the delegated account on base
-    /// to cover rent. This does not include direct base-layer top-ups.
+    /// Current minimum rent for the delegated account's data length.
     ///
     /// For example, if the required rent grows from 10 to 15 lamports,
     /// PrepareCommitFinalize moves 5 lamports from the SurplusVault and changes
     /// this field from 10 to 15. If the account later shrinks and needs only 8
-    /// lamports, this field remains 15 because the extra 7 is not yet returned.
+    /// lamports, PrepareCommitFinalize returns 7 lamports to the SurplusVault
+    /// and changes this field from 15 to 8.
     ///
-    /// Once shrinking returns the extra rent to the SurplusVault, this value can
-    /// be computed from the account's data length and the field can be removed.
+    /// Although this value can be computed from the data length, it is cached so
+    /// the commit hot path does not fetch the Rent sysvar, which currently costs
+    /// roughly 110 CU.
     pub rent_reserve_lamports: u64,
 
     /// Latest finalized commit sequence number applied to the delegated account.

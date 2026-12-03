@@ -4,7 +4,8 @@ use dpi::{
     diff::compute_diff,
     instruction_builder::{
         close_state_buffer, commit_finalize_from_buffer,
-        prepare_commit_finalize_instructions, write_state_buffer,
+        prepare_commit_finalize, prepare_commit_finalize_instructions,
+        write_state_buffer,
     },
     pda::{
         delegation_cluster_pda, delegation_state_pda, state_buffer_pda,
@@ -63,7 +64,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
         target_len as u32,
     )
     .unwrap();
-    assert_eq!(instructions.len(), 2);
+    assert_eq!(instructions.len(), 3);
     instructions.push(finalize_instruction(
         &context,
         1,
@@ -130,6 +131,122 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn test_prepare_commit_finalize_synchronizes_each_growth_step() {
+    let initial_data = b"initial data";
+    let context = setup_test(initial_data).await;
+    let growth_step = pinocchio::account::MAX_PERMITTED_DATA_INCREASE;
+    let target_len = initial_data.len() + 2 * growth_step + 17;
+
+    for (index, expected_len) in [
+        initial_data.len() + growth_step,
+        initial_data.len() + 2 * growth_step,
+        target_len,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        // Give each otherwise identical preparation transaction a unique
+        // message so program-test executes every growth step.
+        submit_instructions(
+            &context,
+            vec![
+                solana_system_interface::instruction::transfer(
+                    &context.payer.pubkey(),
+                    &context.current_validator.pubkey(),
+                    index as u64 + 1,
+                ),
+                prepare_commit_finalize(
+                    context.current_validator.pubkey(),
+                    context.delegation_cluster,
+                    context.delegated_account,
+                    dpi::PrepareCommitFinalizeArgs {
+                        commit_seq: 1,
+                        target_data_len: target_len as u32,
+                    },
+                )
+                .unwrap(),
+            ],
+        )
+        .await
+        .unwrap();
+
+        let delegated_account = context
+            .banks
+            .get_account(context.delegated_account)
+            .await
+            .unwrap()
+            .unwrap();
+        let state_account = context
+            .banks
+            .get_account(context.delegation_state)
+            .await
+            .unwrap()
+            .unwrap();
+        let state = DelegationState::decode(&state_account.data).unwrap();
+        let expected_rent = Rent::default().minimum_balance(expected_len);
+
+        assert_eq!(delegated_account.data.len(), expected_len);
+        assert_eq!(delegated_account.lamports, expected_rent);
+        assert_eq!(state.rent_reserve_lamports(), expected_rent);
+    }
+}
+
+#[tokio::test]
+async fn test_prepare_commit_finalize_shrinks_and_preserves_direct_top_up() {
+    let initial_data = vec![7; 128];
+    let context = setup_test(&initial_data).await;
+    let target_len = 16;
+    let direct_top_up = 1_000;
+    let initial_rent = Rent::default().minimum_balance(initial_data.len());
+    let target_rent = Rent::default().minimum_balance(target_len);
+    let surplus_vault = surplus_vault_pda(&context.delegation_cluster);
+    let initial_vault_lamports =
+        context.banks.get_balance(surplus_vault).await.unwrap();
+
+    let top_up = solana_system_interface::instruction::transfer(
+        &context.payer.pubkey(),
+        &context.delegated_account,
+        direct_top_up,
+    );
+    let prepare = prepare_commit_finalize(
+        context.current_validator.pubkey(),
+        context.delegation_cluster,
+        context.delegated_account,
+        dpi::PrepareCommitFinalizeArgs {
+            commit_seq: 1,
+            target_data_len: target_len as u32,
+        },
+    )
+    .unwrap();
+    submit_instructions(&context, vec![top_up, prepare])
+        .await
+        .unwrap();
+
+    let delegated_account = context
+        .banks
+        .get_account(context.delegated_account)
+        .await
+        .unwrap()
+        .unwrap();
+    let state_account = context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .unwrap();
+    let state = DelegationState::decode(&state_account.data).unwrap();
+
+    assert_eq!(delegated_account.data, initial_data[..target_len]);
+    assert_eq!(delegated_account.lamports, target_rent + direct_top_up);
+    assert_eq!(state.rent_reserve_lamports(), target_rent);
+    assert_eq!(state.delegated_lamports(), INITIAL_LAMPORTS);
+    assert_eq!(
+        context.banks.get_balance(surplus_vault).await.unwrap(),
+        initial_vault_lamports + initial_rent - target_rent
+    );
 }
 
 #[tokio::test]

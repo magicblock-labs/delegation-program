@@ -22,10 +22,11 @@ use crate::{
     },
 };
 
-/// Grow a delegated account by one runtime-permitted step before finalization.
+/// Resize a delegated account by one runtime-permitted step before finalization.
 ///
-/// Repeat this instruction in the same transaction as finalization when the
-/// target size exceeds one growth step.
+/// Growth may require multiple calls. Shrinking always completes in one call.
+/// Every successful call keeps the cached rent reserve synchronized with the
+/// account's resulting data length.
 ///
 /// Accounts:
 /// 0: `[signer]`           current validator
@@ -89,11 +90,24 @@ pub fn process_prepare_commit_finalize(
         DlpError::InvalidDelegatedState
     );
 
+    let current_data_len = delegated_account.data_len();
     let target_data_len = args.target_data_len() as usize;
+    if current_data_len == target_data_len {
+        return Ok(());
+    }
+
+    let next_data_len = if current_data_len < target_data_len {
+        current_data_len
+            .saturating_add(pinocchio::account::MAX_PERMITTED_DATA_INCREASE)
+            .min(target_data_len)
+    } else {
+        target_data_len
+    };
     let rent = Rent::get()?;
-    let target_rent = rent.try_minimum_balance(target_data_len)?;
-    if target_rent > rent_reserve_lamports {
-        let additional_rent = target_rent
+    let next_rent_reserve_lamports = rent.try_minimum_balance(next_data_len)?;
+
+    if next_rent_reserve_lamports > rent_reserve_lamports {
+        let additional_rent = next_rent_reserve_lamports
             .checked_sub(rent_reserve_lamports)
             .ok_or(DlpError::Overflow)?;
         require_ge!(
@@ -105,19 +119,19 @@ pub fn process_prepare_commit_finalize(
         );
         surplus_vault.lamports_decrement_by(additional_rent)?;
         delegated_account.lamports_increment_by(additional_rent)?;
-        DelegationState::decode_mut(delegation_state)?
-            .rent_reserve_lamports_mut()
-            .set(target_rent);
+        delegated_account.resize(next_data_len)?;
+    } else {
+        let released_rent = rent_reserve_lamports
+            .checked_sub(next_rent_reserve_lamports)
+            .ok_or(DlpError::Overflow)?;
+        delegated_account.resize(next_data_len)?;
+        delegated_account.lamports_decrement_by(released_rent)?;
+        surplus_vault.lamports_increment_by(released_rent)?;
     }
 
-    if delegated_account.data_len() < target_data_len {
-        delegated_account.resize(
-            delegated_account
-                .data_len()
-                .saturating_add(pinocchio::account::MAX_PERMITTED_DATA_INCREASE)
-                .min(target_data_len),
-        )?;
-    }
+    DelegationState::decode_mut(delegation_state)?
+        .rent_reserve_lamports_mut()
+        .set(next_rent_reserve_lamports);
 
     Ok(())
 }

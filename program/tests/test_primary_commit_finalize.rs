@@ -298,6 +298,52 @@ async fn test_commit_finalize_requires_rent_to_be_prepared_before_growth() {
 }
 
 #[tokio::test]
+async fn test_commit_finalize_requires_size_to_be_prepared_before_shrink() {
+    let context =
+        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+    let result = submit_commit(
+        &context,
+        &context.current_validator,
+        CommitFinalizeArgs {
+            commit_seq: 1,
+            delegated_lamports: INITIAL_LAMPORTS,
+            allow_undelegation: false,
+            payload_kind: CommitPayloadKind::FullData.value(),
+            payload: vec![1; INITIAL_DATA.len() - 1],
+        },
+    )
+    .await;
+
+    assert_custom_error(
+        result.unwrap_err(),
+        dpi::error::DlpError::InsufficientRent,
+    );
+}
+
+#[tokio::test]
+async fn test_commit_finalize_rejects_delegated_balance_below_cached_rent() {
+    let context =
+        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+    let result = submit_commit(
+        &context,
+        &context.current_validator,
+        CommitFinalizeArgs {
+            commit_seq: 1,
+            delegated_lamports: 0,
+            allow_undelegation: false,
+            payload_kind: CommitPayloadKind::FullData.value(),
+            payload: INITIAL_DATA.to_vec(),
+        },
+    )
+    .await;
+
+    assert_custom_error(
+        result.unwrap_err(),
+        dpi::error::DlpError::InsufficientRent,
+    );
+}
+
+#[tokio::test]
 async fn test_commit_finalize_rejects_challenge_cluster() {
     let context =
         setup_commit_finalize_test(true, UndelegationRequester::None).await;

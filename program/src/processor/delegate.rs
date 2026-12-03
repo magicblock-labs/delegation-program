@@ -115,7 +115,6 @@ pub fn process_delegate(
     let rent = Rent::get()?;
     let delegation_state_rent =
         rent.try_minimum_balance(DelegationState::DATA_LEN)?;
-    let empty_account_rent = rent.try_minimum_balance(0)?;
     let delegation_slot = Clock::get()?.slot;
 
     for (entry, account_triplet) in
@@ -153,24 +152,27 @@ pub fn process_delegate(
         )?;
         let delegation_state_bump_seed = [delegation_state_bump];
 
-        let delegated_account_lamports = delegated_account.lamports();
         let required_rent =
             rent.try_minimum_balance(delegated_account.data_len())?;
-        let rent_reserve_lamports = if delegated_account_lamports == 0
+        if delegated_account.lamports() == 0
             && delegated_account.is_data_empty()
         {
-            0
-        } else {
-            require_ge!(
-                delegated_account_lamports,
-                required_rent,
-                DlpError::InsufficientRent
-            );
-            required_rent
-        };
+            system::Transfer {
+                from: payer,
+                to: delegated_account,
+                lamports: required_rent,
+            }
+            .invoke()?;
+        }
+        let delegated_account_lamports = delegated_account.lamports();
+        require_ge!(
+            delegated_account_lamports,
+            required_rent,
+            DlpError::InsufficientRent
+        );
         let surplus_lamports = if direct_cluster {
             delegated_account_lamports
-                .checked_sub(rent_reserve_lamports)
+                .checked_sub(required_rent)
                 .ok_or(DlpError::Overflow)?
         } else {
             // Fraud-proof finalization still uses its existing settlement
@@ -203,7 +205,7 @@ pub fn process_delegate(
         state
             .delegated_lamports_mut()
             .set(delegated_account_lamports);
-        state.rent_reserve_lamports_mut().set(rent_reserve_lamports);
+        state.rent_reserve_lamports_mut().set(required_rent);
         state.last_commit_seq_mut().set(0);
         *state.undelegation_requester_mut() =
             UndelegationRequester::None.value();
@@ -219,22 +221,6 @@ pub fn process_delegate(
                 .copy_from_slice(delegate_buffer.try_borrow()?.as_ref());
         }
 
-        // Preserve the original zero-lamport state in DelegationState, then
-        // fund an empty account enough to keep it alive on the base layer.
-        if delegated_account_lamports == 0 && delegated_account.is_data_empty()
-        {
-            system::Transfer {
-                from: payer,
-                to: delegated_account,
-                lamports: empty_account_rent,
-            }
-            .invoke()?;
-        }
-        require_ge!(
-            delegated_account.lamports(),
-            required_rent,
-            DlpError::InsufficientRent
-        );
         delegated_account.lamports_decrement_by(surplus_lamports)?;
         surplus_vault.lamports_increment_by(surplus_lamports)?;
     }

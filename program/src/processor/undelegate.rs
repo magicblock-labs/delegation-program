@@ -188,29 +188,21 @@ fn settle_exit_lamports(
     delegated_lamports: u64,
     rent_reserve_lamports: u64,
 ) -> ProgramResult {
-    match delegated_lamports.cmp(&rent_reserve_lamports) {
-        core::cmp::Ordering::Greater => {
-            let payout = delegated_lamports
-                .checked_sub(rent_reserve_lamports)
-                .ok_or(DlpError::Overflow)?;
-            require_ge!(
-                surplus_vault.lamports(),
-                Rent::get()?
-                    .try_minimum_balance(SurplusVault::DATA_LEN)?
-                    .checked_add(payout)
-                    .ok_or(DlpError::Overflow)?,
-                DlpError::InsufficientSurplusVaultBalance
-            );
-            surplus_vault.lamports_decrement_by(payout)?;
-            delegated_account.lamports_increment_by(payout)
-        }
-        core::cmp::Ordering::Less => {
-            let returned_reserve = rent_reserve_lamports
-                .checked_sub(delegated_lamports)
-                .ok_or(DlpError::Overflow)?;
-            delegated_account.lamports_decrement_by(returned_reserve)?;
-            surplus_vault.lamports_increment_by(returned_reserve)
-        }
-        core::cmp::Ordering::Equal => Ok(()),
+    let payout = delegated_lamports
+        .checked_sub(rent_reserve_lamports)
+        .ok_or(DlpError::InvalidDelegatedState)?;
+    if payout == 0 {
+        return Ok(());
     }
+
+    require_ge!(
+        surplus_vault.lamports(),
+        Rent::get()?
+            .try_minimum_balance(SurplusVault::DATA_LEN)?
+            .checked_add(payout)
+            .ok_or(DlpError::Overflow)?,
+        DlpError::InsufficientSurplusVaultBalance
+    );
+    surplus_vault.lamports_decrement_by(payout)?;
+    delegated_account.lamports_increment_by(payout)
 }

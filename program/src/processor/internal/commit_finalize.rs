@@ -5,10 +5,8 @@ use dpi::{
     UndelegationRequester,
 };
 use pinocchio::{
-    address::PDA_MARKER,
-    error::ProgramError,
-    sysvars::{rent::Rent, Sysvar},
-    AccountView, Address, ProgramResult,
+    address::PDA_MARKER, error::ProgramError, AccountView, Address,
+    ProgramResult,
 };
 use wheels::{
     layout::LayoutStorageMutUnchecked, require, require_eq, require_eq_keys,
@@ -202,19 +200,20 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
         DlpError::InvalidDelegatedState
     );
 
-    let previous_data_len = delegated_account.data_len();
     let next_data_len = input.state_update.data_len();
-    if next_data_len != previous_data_len
-        || input.delegated_lamports != previous_delegated_lamports
-    {
-        apply_account_changes(
-            delegated_account,
-            rent_reserve_lamports,
-            input.delegated_lamports,
-            previous_data_len,
-            next_data_len,
-        )?;
-    }
+    // PrepareCommitFinalize owns every resize and keeps the cached reserve in
+    // sync. Finalization can therefore reject an unprepared size change without
+    // fetching Rent on this hot path.
+    require_eq!(
+        next_data_len,
+        delegated_account.data_len(),
+        DlpError::InsufficientRent
+    );
+    require_ge!(
+        input.delegated_lamports,
+        rent_reserve_lamports,
+        DlpError::InsufficientRent
+    );
 
     // SAFETY: The authenticated state PDA is derived from this delegated
     // account, making the two account positions distinct. No other reference
@@ -249,45 +248,6 @@ fn resolve_existing_undelegation_requester(
         }
         _ => Err(ProgramError::InvalidAccountData),
     }
-}
-
-#[cold]
-#[inline(never)]
-fn apply_account_changes(
-    delegated_account: &AccountView,
-    rent_reserve_lamports: u64,
-    commit_lamports: u64,
-    previous_data_len: usize,
-    next_data_len: usize,
-) -> ProgramResult {
-    let minimum_balance = Rent::get()?.try_minimum_balance(next_data_len)?;
-
-    // Rent growth must be funded through PrepareCommitFinalize so direct base
-    // top-ups are never silently consumed as protocol rent.
-    if next_data_len > previous_data_len {
-        require_ge!(
-            rent_reserve_lamports,
-            minimum_balance,
-            DlpError::InsufficientRent
-        );
-    }
-    if next_data_len != previous_data_len {
-        delegated_account.resize(next_data_len)?;
-    }
-    if next_data_len != 0 || commit_lamports != 0 {
-        require_ge!(
-            commit_lamports,
-            minimum_balance,
-            DlpError::InsufficientRent
-        );
-    }
-    require_ge!(
-        delegated_account.lamports(),
-        minimum_balance,
-        DlpError::InsufficientRent
-    );
-
-    Ok(())
 }
 
 /// Validates the live policy read from a cluster already authenticated through

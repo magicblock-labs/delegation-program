@@ -668,6 +668,99 @@ async fn test_delegate_rejects_non_system_owner_for_on_curve_account() {
     );
 }
 
+#[tokio::test]
+async fn test_delegate_funds_empty_zero_lamport_account_before_recording_state()
+{
+    let mut program_test = ProgramTest::default();
+    program_test.prefer_bpf(true);
+    program_test.add_program("delegation_program", dpi::ID, None);
+
+    let delegated_account = Keypair::new();
+    let config_authority = Keypair::new();
+    let opening_lamports = LAMPORTS_PER_SOL;
+    program_test.add_account(
+        delegated_account.pubkey(),
+        Account {
+            lamports: opening_lamports,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        config_authority.pubkey(),
+        Account {
+            lamports: LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        fees_vault_pda(),
+        Account {
+            lamports: Rent::default().minimum_balance(8),
+            data: vec![0; 8],
+            owner: dpi::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
+    let (banks, payer, blockhash) = program_test.start().await;
+    let delegation_cluster = initialize_delegation_cluster(
+        &banks,
+        &payer,
+        &config_authority,
+        blockhash,
+        direct_cluster_args(Pubkey::new_unique()),
+    )
+    .await;
+    let delegation_state =
+        delegation_state_pda(&delegated_account.pubkey().to_bytes().into());
+    let empty_account_rent = Rent::default().minimum_balance(0);
+    let instructions = [
+        solana_system_interface::instruction::transfer(
+            &delegated_account.pubkey(),
+            &payer.pubkey(),
+            opening_lamports,
+        ),
+        solana_system_interface::instruction::assign(
+            &delegated_account.pubkey(),
+            &dpi::id(),
+        ),
+        delegate(
+            payer.pubkey(),
+            system_program::id(),
+            delegation_cluster,
+            DelegateEntry::new(delegated_account.pubkey(), 0, vec![]),
+        )
+        .unwrap(),
+    ];
+    let transaction = Transaction::new_signed_with_payer(
+        &instructions,
+        Some(&payer.pubkey()),
+        &[&payer, &delegated_account],
+        banks.get_latest_blockhash().await.unwrap(),
+    );
+    banks.process_transaction(transaction).await.unwrap();
+
+    let delegated_account = banks
+        .get_account(delegated_account.pubkey())
+        .await
+        .unwrap()
+        .unwrap();
+    let state_account =
+        banks.get_account(delegation_state).await.unwrap().unwrap();
+    let state = DelegationState::decode(&state_account.data).unwrap();
+
+    assert_eq!(delegated_account.lamports, empty_account_rent);
+    assert_eq!(state.delegated_lamports(), empty_account_rent);
+    assert_eq!(state.rent_reserve_lamports(), empty_account_rent);
+}
+
 async fn setup_delegate_test() -> DelegateTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
