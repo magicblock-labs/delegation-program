@@ -45,6 +45,7 @@ struct UndelegateTestContext {
     delegation_cluster: Pubkey,
     delegation_rent_payer: Pubkey,
     original_owner: Pubkey,
+    settlement_lamports: u64,
     state_rent: u64,
 }
 
@@ -290,7 +291,11 @@ async fn submit_undelegate(
         context.original_owner,
         context.delegation_cluster,
         context.delegation_rent_payer,
-    );
+        dpi::UndelegateArgs {
+            settlement_lamports: context.settlement_lamports,
+        },
+    )
+    .unwrap();
     let transaction = Transaction::new_signed_with_payer(
         &[instruction],
         Some(&context.payer.pubkey()),
@@ -473,6 +478,7 @@ async fn setup_undelegate_test_with_balances(
         delegation_cluster,
         delegation_rent_payer,
         original_owner,
+        settlement_lamports: delegated_lamports,
         state_rent,
     }
 }

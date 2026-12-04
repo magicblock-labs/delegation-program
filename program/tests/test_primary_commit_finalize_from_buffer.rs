@@ -284,7 +284,6 @@ fn finalize_instruction(
         context.delegated_account,
         CommitFinalizeFromBufferArgs {
             commit_seq,
-            delegated_lamports: INITIAL_LAMPORTS,
             allow_undelegation: false,
             payload_kind: payload_kind.value(),
         },

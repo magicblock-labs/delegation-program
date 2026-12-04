@@ -7,7 +7,7 @@ use dpi::{
         DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED, SURPLUS_VAULT_SEED,
     },
     CommitFinalizeArgs, CommitPayloadKind, DelegationCluster, DelegationState,
-    SurplusVault, UndelegationRequester,
+    SurplusVault, UndelegateArgs, UndelegationRequester,
 };
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,
@@ -51,28 +51,16 @@ async fn test_out_of_order_commits_release_pooled_surplus_once() {
 
     // Model A -> B -> C in the ER. C's final credit reaches base first, while
     // B remains delegated and commits both its earlier credit and later debit.
-    submit_commit(
-        &context,
-        context.accounts[2],
-        1,
-        account_rent + TRANSFER_LAMPORTS,
-        true,
-    )
-    .await
-    .unwrap();
-    submit_commit(
-        &context,
-        context.accounts[1],
-        1,
-        account_rent + TRANSFER_LAMPORTS,
-        false,
-    )
-    .await
-    .unwrap();
-    submit_commit(&context, context.accounts[1], 2, account_rent, false)
+    submit_commit(&context, context.accounts[2], 1, true)
         .await
         .unwrap();
-    submit_commit(&context, context.accounts[0], 1, account_rent, false)
+    submit_commit(&context, context.accounts[1], 1, false)
+        .await
+        .unwrap();
+    submit_commit(&context, context.accounts[1], 2, false)
+        .await
+        .unwrap();
+    submit_commit(&context, context.accounts[0], 1, false)
         .await
         .unwrap();
 
@@ -100,21 +88,19 @@ async fn test_out_of_order_commits_release_pooled_surplus_once() {
     );
 
     assert_custom_error(
-        submit_commit(
-            &context,
-            context.accounts[1],
-            1,
-            account_rent + TRANSFER_LAMPORTS,
-            false,
-        )
-        .await
-        .unwrap_err(),
+        submit_commit(&context, context.accounts[1], 1, false)
+            .await
+            .unwrap_err(),
         dpi::error::DlpError::NonceOutOfOrder,
     );
 
-    submit_undelegate(&context, context.accounts[2])
-        .await
-        .unwrap();
+    submit_undelegate(
+        &context,
+        context.accounts[2],
+        account_rent + TRANSFER_LAMPORTS,
+    )
+    .await
+    .unwrap();
     assert_eq!(
         context
             .banks
@@ -137,16 +123,19 @@ async fn test_out_of_order_commits_release_pooled_surplus_once() {
         .await
         .unwrap()
         .is_none());
-    assert!(submit_repeated_undelegate(&context, context.accounts[2])
-        .await
-        .is_err());
+    assert!(submit_repeated_undelegate(
+        &context,
+        context.accounts[2],
+        account_rent + TRANSFER_LAMPORTS,
+    )
+    .await
+    .is_err());
 }
 
 async fn submit_commit(
     context: &PooledTransferTestContext,
     delegated_account: Pubkey,
     commit_seq: u32,
-    lamports: u64,
     allow_undelegation: bool,
 ) -> Result<(), BanksClientError> {
     let instruction = commit_finalize(
@@ -155,7 +144,6 @@ async fn submit_commit(
         delegated_account,
         CommitFinalizeArgs {
             commit_seq,
-            delegated_lamports: lamports,
             allow_undelegation,
             payload_kind: CommitPayloadKind::FullData.value(),
             payload: vec![],
@@ -174,6 +162,7 @@ async fn submit_commit(
 async fn submit_undelegate(
     context: &PooledTransferTestContext,
     delegated_account: Pubkey,
+    settlement_lamports: u64,
 ) -> Result<(), BanksClientError> {
     let instruction = undelegate(
         context.validator.pubkey(),
@@ -181,7 +170,11 @@ async fn submit_undelegate(
         system_program::id(),
         context.delegation_cluster,
         context.rent_payer,
-    );
+        UndelegateArgs {
+            settlement_lamports,
+        },
+    )
+    .unwrap();
     let transaction = Transaction::new_signed_with_payer(
         &[instruction],
         Some(&context.payer.pubkey()),
@@ -194,6 +187,7 @@ async fn submit_undelegate(
 async fn submit_repeated_undelegate(
     context: &PooledTransferTestContext,
     delegated_account: Pubkey,
+    settlement_lamports: u64,
 ) -> Result<(), BanksClientError> {
     let undelegate = undelegate(
         context.validator.pubkey(),
@@ -201,7 +195,11 @@ async fn submit_repeated_undelegate(
         system_program::id(),
         context.delegation_cluster,
         context.rent_payer,
-    );
+        UndelegateArgs {
+            settlement_lamports,
+        },
+    )
+    .unwrap();
     // Change the message so program-test does not treat this as the already
     // processed first transaction with the same recent blockhash.
     let marker = solana_system_interface::instruction::transfer(
