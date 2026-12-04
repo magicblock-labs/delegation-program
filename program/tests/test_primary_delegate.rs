@@ -104,6 +104,79 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
 }
 
 #[tokio::test]
+async fn test_delegate_rejects_noncanonical_delegation_state() {
+    let context = setup_delegate_test().await;
+    let (_, canonical_bump) = Pubkey::find_program_address(
+        &[DELEGATION_STATE_SEED, context.delegated_account.as_ref()],
+        &dpi::id(),
+    );
+    let noncanonical_state = (0..canonical_bump)
+        .rev()
+        .find_map(|bump| {
+            Pubkey::create_program_address(
+                &[
+                    DELEGATION_STATE_SEED,
+                    context.delegated_account.as_ref(),
+                    &[bump],
+                ],
+                &dpi::id(),
+            )
+            .ok()
+        })
+        .expect("another valid DelegationState bump");
+
+    let mut inner = delegate(
+        context.payer.pubkey(),
+        context.delegated_account,
+        OWNER_PROGRAM_ID,
+        context.delegation_cluster,
+        DelegateArgs::new(
+            context.delegated_account_bump,
+            vec![DelegationSeed {
+                value: DELEGATED_ACCOUNT_SEED.to_vec(),
+            }],
+        ),
+    )
+    .unwrap();
+    inner.accounts[1].is_signer = false;
+    inner.accounts[4].pubkey = noncanonical_state;
+    inner
+        .accounts
+        .push(AccountMeta::new_readonly(dpi::id(), false));
+    let outer = Instruction {
+        program_id: OWNER_PROGRAM_ID,
+        accounts: inner.accounts,
+        data: inner.data,
+    };
+    let transaction = Transaction::new_signed_with_payer(
+        &[outer],
+        Some(&context.payer.pubkey()),
+        &[&context.payer],
+        context.banks.get_latest_blockhash().await.unwrap(),
+    );
+    let result = context.banks.process_transaction(transaction).await;
+
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidSeeds
+                )
+            ))
+        ),
+        "unexpected result: {result:?}"
+    );
+    assert!(context
+        .banks
+        .get_account(noncanonical_state)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
 async fn test_delegate_rejects_wrong_delegated_account_seeds() {
     let context = setup_delegate_test().await;
     let result = submit_delegate(

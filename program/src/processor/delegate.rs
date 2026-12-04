@@ -23,7 +23,7 @@ use crate::{
         fast::utils::pda::create_pda_with_rent_exempt_lamports,
         utils::curve::is_on_curve_fast,
     },
-    requires::{require_uninitialized_account, StandardCtx},
+    requires::StandardCtx,
 };
 
 /// Delegate an account to one delegation cluster.
@@ -70,22 +70,14 @@ pub fn process_delegate(
         true
     );
 
-    let delegation_state_bump = [args.delegation_state_bump()];
-    dpi::require_pda!(
+    let delegation_state_bump = dpi::requires::require_uninitialized_pda(
         delegation_state,
-        &[
-            DELEGATION_STATE_SEED,
-            delegated_account.address().as_ref(),
-            &delegation_state_bump,
-        ],
+        &[DELEGATION_STATE_SEED, delegated_account.address().as_ref()],
         &crate::fast::ID,
-        true
-    );
-    require_uninitialized_account(
-        delegation_state,
         true,
         StandardCtx::new("delegation state"),
     )?;
+    let delegation_state_bump_seed = [delegation_state_bump];
 
     let delegation_cluster_data = delegation_cluster.try_borrow()?;
     let delegation_cluster_state =
@@ -123,14 +115,14 @@ pub fn process_delegate(
         &[Signer::from(&[
             Seed::from(DELEGATION_STATE_SEED),
             Seed::from(delegated_account.address().as_ref()),
-            Seed::from(&delegation_state_bump),
+            Seed::from(&delegation_state_bump_seed),
         ])],
         payer,
     )?;
 
     let mut state = DelegationState::decode_mut(delegation_state)?;
     *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
-    *state.bump_mut() = args.delegation_state_bump();
+    *state.bump_mut() = delegation_state_bump;
     *state.delegated_account_mut() = *delegated_account.address();
     *state.delegation_cluster_mut() = *delegation_cluster.address();
     *state.original_owner_mut() = *original_owner.address();

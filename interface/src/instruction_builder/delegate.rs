@@ -8,7 +8,7 @@ use wheels::{layout::Encodable, DataLayoutError};
 use crate::{
     compat::{Compatize, Modernize},
     legacy::pda::DELEGATE_BUFFER_TAG,
-    pda::delegation_state_pda_with_bump,
+    pda::delegation_state_pda,
     DelegateArgs, DlpV2Instruction,
 };
 
@@ -24,10 +24,8 @@ pub fn delegate(
         &[DELEGATE_BUFFER_TAG, delegated_account.as_ref()],
         &original_owner,
     );
-    let (delegation_state, delegation_state_bump) =
-        delegation_state_pda_with_bump(&delegated_account.compatize());
+    let delegation_state = delegation_state_pda(&delegated_account.compatize());
     args.delegate_buffer_bump = delegate_buffer_bump;
-    args.delegation_state_bump = delegation_state_bump;
     let data = [DlpV2Instruction::Delegate.to_vec(), args.encode()?].concat();
 
     Ok(Instruction {
