@@ -4,6 +4,7 @@ use dpi::{
     legacy::pda::DELEGATE_BUFFER_TAG,
     pda::{DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED},
     DelegateArgs, DelegationCluster, DelegationState, UndelegationRequester,
+    DELEGATION_FEE_LAMPORTS,
 };
 use pinocchio::{
     address::{address_eq, Address, PDA_MARKER},
@@ -34,6 +35,7 @@ use crate::{
 /// 1: `[]`                 original owner program
 /// 2: `[]`                 DelegationCluster PDA
 /// 3: `[]`                 system program, required by system CPI
+/// 4: `[writable]`         cluster protocol fee vault
 ///
 /// The following account triplet is repeated for each encoded entry:
 /// - `[signer, writable]` delegated account, signed by its owner program
@@ -52,9 +54,9 @@ pub fn process_delegate(
     data: &[u8],
 ) -> ProgramResult {
     let (
-        [payer, original_owner, delegation_cluster, _system_program],
+        [payer, original_owner, delegation_cluster, _system_program, protocol_fee_vault],
         account_triplets,
-    ) = require_n_accounts_with_optionals!(accounts, 4);
+    ) = require_n_accounts_with_optionals!(accounts, 5);
 
     require_signer!(payer);
 
@@ -92,7 +94,17 @@ pub fn process_delegate(
         !delegation_cluster_state.paused(),
         ProgramError::InvalidAccountData
     );
+    require_eq_keys!(
+        delegation_cluster_state.protocol_fee_vault(),
+        protocol_fee_vault.address(),
+        ProgramError::InvalidAccountData
+    );
+    require!(protocol_fee_vault.is_writable(), ProgramError::Immutable);
     drop(delegation_cluster_data);
+
+    let delegation_fees = DELEGATION_FEE_LAMPORTS
+        .checked_mul(entries.len() as u64)
+        .ok_or(DlpError::Overflow)?;
 
     let rent = Rent::get()?;
     let delegation_state_rent =
@@ -190,6 +202,16 @@ pub fn process_delegate(
             DlpError::InsufficientRent
         );
     }
+
+    // One delegation session starts for each entry. Aggregate their fees into
+    // one transfer after every entry succeeds; transaction atomicity rolls the
+    // transfer back together with the delegation if a later operation fails.
+    system::Transfer {
+        from: payer,
+        to: protocol_fee_vault,
+        lamports: delegation_fees,
+    }
+    .invoke()?;
 
     Ok(())
 }

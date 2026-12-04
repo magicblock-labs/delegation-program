@@ -7,7 +7,7 @@ use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
     compat::{Compatize, Modernize},
-    legacy::pda::DELEGATE_BUFFER_TAG,
+    legacy::pda::{fees_vault_pda, DELEGATE_BUFFER_TAG},
     pda::delegation_state_pda,
     DelegateAccountArgs, DelegateArgs, DelegationSeed, DlpV2Instruction,
 };
@@ -67,11 +67,12 @@ pub fn delegate_many(
         return Err(DataLayoutError::InvalidDataLength);
     }
 
-    let mut accounts = Vec::with_capacity(4 + 3 * entries.len());
+    let mut accounts = Vec::with_capacity(5 + 3 * entries.len());
     accounts.push(AccountMeta::new(payer, true));
     accounts.push(AccountMeta::new_readonly(original_owner, false));
     accounts.push(AccountMeta::new_readonly(delegation_cluster, false));
     accounts.push(AccountMeta::new_readonly(system_program::id(), false));
+    accounts.push(AccountMeta::new(fees_vault_pda().modernize(), false));
 
     let mut args = Vec::with_capacity(entries.len());
     for entry in entries {
