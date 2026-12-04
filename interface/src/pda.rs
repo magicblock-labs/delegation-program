@@ -1,5 +1,6 @@
-use crate::compat::Pubkey;
 use solana_address::PDA_MARKER;
+
+use crate::compat::Pubkey;
 
 pub const DELEGATION_CLUSTER_SEED: &[u8] = b"delegation-cluster";
 pub const DELEGATION_STATE_SEED: &[u8] = b"delegation-state";

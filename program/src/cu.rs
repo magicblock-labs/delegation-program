@@ -1,7 +1,6 @@
-use pinocchio_log::log;
-
 #[cfg(any(target_os = "solana", target_arch = "bpf"))]
 use pinocchio::syscalls::sol_remaining_compute_units;
+use pinocchio_log::log;
 
 pub struct BenchmarkComputeUnit {
     name: &'static str,

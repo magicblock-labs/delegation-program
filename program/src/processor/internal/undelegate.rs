@@ -9,10 +9,9 @@ use pinocchio::{
     AccountView, ProgramResult,
 };
 
-use crate::require_eq_keys;
-
 #[cfg(feature = "log-cost")]
 use crate::cu;
+use crate::require_eq_keys;
 
 pub(crate) fn return_account_to_owner(
     delegated_account: &AccountView,
