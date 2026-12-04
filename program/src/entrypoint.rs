@@ -32,7 +32,9 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
         }
 
         if tag == DlpV2Instruction::CommitFinalizeFromBuffer as u8 {
-            return match processor::process_commit_finalize_from_buffer(accounts, v2_data) {
+            return match processor::process_commit_finalize_from_buffer(
+                accounts, v2_data,
+            ) {
                 Ok(()) => pinocchio::SUCCESS,
                 Err(error) => fast_process_error(error),
             };
