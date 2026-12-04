@@ -1,7 +1,4 @@
-use core::{
-    mem::{align_of, size_of},
-    slice,
-};
+use core::{mem::size_of, ptr::read_unaligned, slice};
 use std::{cmp::Ordering, ops::Range};
 
 use pinocchio::error::ProgramError;
@@ -16,14 +13,13 @@ pub enum SizeChanged {
     Shrunk(usize),
 }
 
-#[repr(C)]
+#[repr(C, packed)]
 #[derive(Debug, Clone, Copy)]
 pub struct OffsetPair {
     pub offset_in_diff: u32,
     pub offset_in_data: u32,
 }
 
-const_assert!(align_of::<OffsetPair>() == align_of::<u32>());
 const_assert!(size_of::<OffsetPair>() == 8);
 
 // half-open semantic: [start, end)
@@ -53,19 +49,14 @@ impl<'a> DiffSet<'a> {
             SIZE_OF_CHANGED_LEN + SIZE_OF_NUM_OFFSET_PAIRS,
             DlpError::InvalidDiff
         );
-        require_eq!(
-            diff.as_ptr().align_offset(align_of::<u32>()),
-            0,
-            DlpError::InvalidDiffAlignment
-        );
-
-        // SAFETY: if we are here, that means, diff is good and headers exist:
-        //  - buf aligned to 4-byte
-        //  - buf is big enough to hold both changed_len and segments_count
+        // SAFETY: The length check above covers both headers. Their address may
+        // be unaligned when the diff is embedded in instruction or account
+        // data, so read them without creating aligned references.
         let buf = diff.as_ptr();
         let buflen = diff.len();
-        let changed_len = unsafe { *(buf as *const u32) as usize };
-        let segments_count = unsafe { *(buf.add(4) as *const u32) as usize };
+        let changed_len = unsafe { read_unaligned(buf.cast::<u32>()) as usize };
+        let segments_count =
+            unsafe { read_unaligned(buf.add(4).cast::<u32>()) as usize };
 
         let mut this = Self {
             buf,
@@ -95,10 +86,9 @@ impl<'a> DiffSet<'a> {
                 return Err(DlpError::InvalidDiff.into());
             }
             Ordering::Greater => {
-                // SAFETY: agaim, if we are here, that means, all invariants are good and now
-                // we can read the offset pairs.
-                //  - raw_pairs aligned to 4-byte
-                //  - raw_pairs is big enough to hold both changed_len and segments_count
+                // SAFETY: The header-length check proves that every pair is
+                // present. OffsetPair is packed, so the slice only requires
+                // byte alignment and its integer fields use unaligned loads.
                 this.offset_pairs = unsafe {
                     let raw_pairs = buf
                         .add(SIZE_OF_CHANGED_LEN + SIZE_OF_NUM_OFFSET_PAIRS)

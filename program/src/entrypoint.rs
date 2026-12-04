@@ -1,7 +1,8 @@
 use solana_program::entrypoint;
 
 use crate::{
-    error::DlpError, fast_process_instruction, slow_process_instruction,
+    dpi::DlpV2Instruction, error::DlpError, fast_process_instruction,
+    processor, slow_process_instruction,
 };
 
 entrypoint::custom_heap_default!();
@@ -20,24 +21,45 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
     let (program_id, count, data) = pinocchio::entrypoint::deserialize::<
         { pinocchio::MAX_TX_ACCOUNTS },
     >(input, &mut accounts);
+    let accounts = core::slice::from_raw_parts(accounts.as_ptr() as _, count);
 
-    match fast_process_instruction(
-        program_id,
-        core::slice::from_raw_parts(accounts.as_ptr() as _, count),
-        data,
-    ) {
-        Some(Ok(())) => pinocchio::SUCCESS,
-        Some(Err(error)) => {
-            pinocchio_log::log!(
-                "fast_process_instruction: {}",
-                error.to_str::<DlpError>()
-            );
-            error.into()
+    if let Some((&tag, v2_data)) = data.split_first() {
+        if tag == DlpV2Instruction::CommitFinalize as u8 {
+            return match processor::process_commit_finalize(accounts, v2_data) {
+                Ok(()) => pinocchio::SUCCESS,
+                Err(error) => fast_process_error(error),
+            };
         }
+    }
+
+    cold_dispatch(input, program_id, accounts, data)
+}
+
+#[cold]
+#[inline(never)]
+unsafe fn cold_dispatch(
+    input: *mut u8,
+    program_id: &pinocchio::Address,
+    accounts: &[pinocchio::AccountView],
+    data: &[u8],
+) -> u64 {
+    match fast_process_instruction(program_id, accounts, data) {
+        Some(Ok(())) => pinocchio::SUCCESS,
+        Some(Err(error)) => fast_process_error(error),
 
         // Fallback to the slow path that does not use pinocchio SDK.
         None => slow_entrypoint(input),
     }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_process_error(error: pinocchio::error::ProgramError) -> u64 {
+    pinocchio_log::log!(
+        "fast_process_instruction: {}",
+        error.to_str::<DlpError>()
+    );
+    error.into()
 }
 
 /// # Safety

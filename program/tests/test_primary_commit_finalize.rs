@@ -10,7 +10,10 @@ use dpi::{
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,
 };
-use solana_program_test::{BanksClient, BanksClientError, ProgramTest};
+use solana_program_test::{
+    BanksClient, BanksClientError, BanksTransactionResultWithMetadata,
+    ProgramTest,
+};
 use solana_sdk::{
     account::Account,
     instruction::InstructionError,
@@ -30,8 +33,8 @@ struct CommitFinalizeTestContext {
     current_validator: Keypair,
     delegated_account: Pubkey,
     delegation_state: Pubkey,
+    forged_delegation_state: Pubkey,
     delegation_cluster: Pubkey,
-    original_owner: Pubkey,
 }
 
 #[tokio::test]
@@ -45,10 +48,8 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
         CommitFinalizeArgs {
             commit_seq: 1,
             lamports: INITIAL_LAMPORTS + 500,
-            owner: context.original_owner,
             allow_undelegation: false,
             payload_kind: CommitPayloadKind::FullData.value(),
-            payload_alignment_padding: 0,
             payload: FULL_DATA.to_vec(),
         },
     )
@@ -87,10 +88,8 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
         CommitFinalizeArgs {
             commit_seq: 2,
             lamports: INITIAL_LAMPORTS + 300,
-            owner: context.original_owner,
             allow_undelegation: true,
             payload_kind: CommitPayloadKind::Diff.value(),
-            payload_alignment_padding: 0,
             payload: compute_diff(FULL_DATA, changed_data).to_vec(),
         },
     )
@@ -122,15 +121,143 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
 }
 
 #[tokio::test]
+async fn test_commit_finalize_steady_state_perf() {
+    let context =
+        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+    let committed_data = vec![1; INITIAL_DATA.len()];
+    let instruction = commit_finalize(
+        context.current_validator.pubkey(),
+        context.delegation_cluster,
+        context.delegated_account,
+        CommitFinalizeArgs {
+            commit_seq: 1,
+            lamports: INITIAL_LAMPORTS,
+            allow_undelegation: false,
+            payload_kind: CommitPayloadKind::FullData.value(),
+            payload: committed_data.clone(),
+        },
+    )
+    .unwrap();
+    let transaction = Transaction::new_signed_with_payer(
+        &[instruction],
+        Some(&context.payer.pubkey()),
+        &[&context.payer, &context.current_validator],
+        context.banks.get_latest_blockhash().await.unwrap(),
+    );
+
+    let BanksTransactionResultWithMetadata { result, metadata } = context
+        .banks
+        .process_transaction_with_metadata(transaction)
+        .await
+        .unwrap();
+    result.unwrap();
+    assertables::assert_le!(metadata.unwrap().compute_units_consumed, 1_275);
+
+    assert_eq!(
+        context
+            .banks
+            .get_account(context.delegated_account)
+            .await
+            .unwrap()
+            .unwrap()
+            .data,
+        committed_data
+    );
+}
+
+#[tokio::test]
+async fn test_commit_finalize_rejects_cluster_not_bound_to_state() {
+    let context =
+        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+    let mut instruction = commit_finalize(
+        context.current_validator.pubkey(),
+        context.delegation_cluster,
+        context.delegated_account,
+        full_data_args(1),
+    )
+    .unwrap();
+    instruction
+        .accounts
+        .iter_mut()
+        .find(|account| account.pubkey == context.delegation_cluster)
+        .unwrap()
+        .pubkey = context.delegated_account;
+    let transaction = Transaction::new_signed_with_payer(
+        &[instruction],
+        Some(&context.payer.pubkey()),
+        &[&context.payer, &context.current_validator],
+        context.banks.get_latest_blockhash().await.unwrap(),
+    );
+    let error = context
+        .banks
+        .process_transaction(transaction)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidAccountData,
+                ),
+            )
+        ),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_commit_finalize_rejects_noncanonical_state_with_valid_bindings() {
+    let context =
+        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+    let mut instruction = commit_finalize(
+        context.current_validator.pubkey(),
+        context.delegation_cluster,
+        context.delegated_account,
+        full_data_args(1),
+    )
+    .unwrap();
+    instruction
+        .accounts
+        .iter_mut()
+        .find(|account| account.pubkey == context.delegation_state)
+        .unwrap()
+        .pubkey = context.forged_delegation_state;
+    let transaction = Transaction::new_signed_with_payer(
+        &[instruction],
+        Some(&context.payer.pubkey()),
+        &[&context.payer, &context.current_validator],
+        context.banks.get_latest_blockhash().await.unwrap(),
+    );
+    let error = context
+        .banks
+        .process_transaction(transaction)
+        .await
+        .unwrap_err();
+
+    assert!(
+        matches!(
+            error,
+            BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidSeeds,
+                ),
+            )
+        ),
+        "unexpected error: {error:?}"
+    );
+}
+
+#[tokio::test]
 async fn test_commit_finalize_rejects_out_of_order_commit() {
     let context =
         setup_commit_finalize_test(false, UndelegationRequester::None).await;
-    let result = submit_commit(
-        &context,
-        &context.current_validator,
-        full_data_args(&context, 2),
-    )
-    .await;
+    let result =
+        submit_commit(&context, &context.current_validator, full_data_args(2))
+            .await;
 
     assert_custom_error(
         result.unwrap_err(),
@@ -146,29 +273,23 @@ async fn test_commit_finalize_rejects_challenge_cluster() {
     assert!(submit_commit(
         &context,
         &context.current_validator,
-        full_data_args(&context, 1),
+        full_data_args(1),
     )
     .await
     .is_err());
 }
 
 #[tokio::test]
-async fn test_commit_finalize_rejects_wrong_validator_and_owner() {
+async fn test_commit_finalize_rejects_wrong_validator() {
     let context =
         setup_commit_finalize_test(false, UndelegationRequester::None).await;
 
     assert_custom_error(
-        submit_commit(&context, &context.payer, full_data_args(&context, 1))
+        submit_commit(&context, &context.payer, full_data_args(1))
             .await
             .unwrap_err(),
         dpi::error::DlpError::InvalidAuthority,
     );
-
-    let mut args = full_data_args(&context, 1);
-    args.owner = Pubkey::new_unique();
-    assert!(submit_commit(&context, &context.current_validator, args)
-        .await
-        .is_err());
 }
 
 #[tokio::test]
@@ -178,28 +299,19 @@ async fn test_commit_finalize_requires_owner_undelegation_to_be_allowed() {
             .await;
 
     assert_custom_error(
-        submit_commit(
-            &context,
-            &context.current_validator,
-            full_data_args(&context, 1),
-        )
-        .await
-        .unwrap_err(),
+        submit_commit(&context, &context.current_validator, full_data_args(1))
+            .await
+            .unwrap_err(),
         dpi::error::DlpError::OwnerRequestedUndelegation,
     );
 }
 
-fn full_data_args(
-    context: &CommitFinalizeTestContext,
-    commit_seq: u32,
-) -> CommitFinalizeArgs {
+fn full_data_args(commit_seq: u32) -> CommitFinalizeArgs {
     CommitFinalizeArgs {
         commit_seq,
         lamports: INITIAL_LAMPORTS,
-        owner: context.original_owner,
         allow_undelegation: false,
         payload_kind: CommitPayloadKind::FullData.value(),
-        payload_alignment_padding: 0,
         payload: FULL_DATA.to_vec(),
     }
 }
@@ -244,6 +356,7 @@ async fn setup_commit_finalize_test(
         &dpi::id(),
     );
     let delegation_state = delegation_state_pda(&delegated_account);
+    let forged_delegation_state = Pubkey::new_unique();
     let (_, state_bump) = Pubkey::find_program_address(
         &[dpi::pda::DELEGATION_STATE_SEED, delegated_account.as_ref()],
         &dpi::id(),
@@ -324,10 +437,21 @@ async fn setup_commit_finalize_test(
     }
     .encode()
     .unwrap();
+    let state_lamports = Rent::default().minimum_balance(state_data.len());
+    program_test.add_account(
+        forged_delegation_state,
+        Account {
+            lamports: state_lamports,
+            data: state_data.clone(),
+            owner: dpi::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
     program_test.add_account(
         delegation_state,
         Account {
-            lamports: Rent::default().minimum_balance(state_data.len()),
+            lamports: state_lamports,
             data: state_data,
             owner: dpi::id(),
             executable: false,
@@ -342,8 +466,8 @@ async fn setup_commit_finalize_test(
         current_validator,
         delegated_account,
         delegation_state,
+        forged_delegation_state,
         delegation_cluster,
-        original_owner,
     }
 }
 

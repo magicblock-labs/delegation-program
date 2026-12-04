@@ -1,6 +1,5 @@
 // Instruction args use `buffer_offset = any` unless decoding relies on their
-// position after the one-byte tag. CommitFinalizeArgs keeps offset 1 so its
-// inline diff payload remains four-byte aligned.
+// position after the one-byte tag.
 
 mod challenger_reveal;
 mod close_state_buffer;

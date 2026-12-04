@@ -1,7 +1,5 @@
 use wheels::variable_offset_layout;
 
-use crate::compat::Pubkey;
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[variable_offset_layout(buffer_offset = any)]
 pub struct CommitFinalizeFromBufferArgs {
@@ -10,9 +8,6 @@ pub struct CommitFinalizeFromBufferArgs {
 
     /// Account lamports on the ER after this commit.
     pub lamports: u64,
-
-    /// Account owner committed by the ER.
-    pub owner: Pubkey,
 
     /// Whether the validator requests undelegation after this commit.
     pub allow_undelegation: bool,

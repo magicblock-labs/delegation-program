@@ -32,7 +32,6 @@ struct CommitFinalizeFromBufferTestContext {
     delegated_account: Pubkey,
     delegation_state: Pubkey,
     delegation_cluster: Pubkey,
-    original_owner: Pubkey,
 }
 
 struct PreloadedBuffer {
@@ -198,7 +197,6 @@ fn finalize_instruction(
         CommitFinalizeFromBufferArgs {
             commit_seq,
             lamports: INITIAL_LAMPORTS,
-            owner: context.original_owner,
             allow_undelegation: false,
             payload_kind: payload_kind.value(),
         },
@@ -395,6 +393,5 @@ async fn setup_test(
         delegated_account,
         delegation_state,
         delegation_cluster,
-        original_owner,
     }
 }

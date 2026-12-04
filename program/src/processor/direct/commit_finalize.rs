@@ -1,10 +1,10 @@
 use delegation_program_interface as dpi;
 use dpi::{CommitFinalizeArgs, CommitPayloadKind};
 use pinocchio::{error::ProgramError, AccountView, ProgramResult};
-use wheels::{layout::Decodable, require_eq, require_n_accounts};
+use wheels::{layout::Decodable, require_n_accounts};
 
 use crate::processor::internal::{
-    apply_commit_finalize, CommitFinalizeInput, CommitStateUpdate,
+    apply_commit_finalize, CommitFinalizeInput, DiffUpdate, FullDataUpdate,
 };
 
 /// Commit and immediately apply one state update for a Direct cluster.
@@ -15,7 +15,7 @@ use crate::processor::internal::{
 /// 2: `[writable]`         DelegationState PDA
 /// 3: `[]`                 DelegationCluster PDA
 /// 4: `[]`                 system program, required by system CPI
-#[inline(never)]
+#[inline(always)]
 pub fn process_commit_finalize(
     accounts: &[AccountView],
     data: &[u8],
@@ -28,35 +28,65 @@ pub fn process_commit_finalize(
         _system_program,
     ] = require_n_accounts!(accounts, 5);
 
+    // return: 89
+
     let args = CommitFinalizeArgs::decode(data)?;
-    require_eq!(
-        args.payload_alignment_padding(),
-        0,
-        ProgramError::InvalidInstructionData
-    );
-    let state_update = match args.payload_kind() {
+
+    // return: 126
+
+    // SAFETY: This instruction holds no account-data references. The shared
+    // implementation authenticates the canonical state PDA before borrowing
+    // any other account data, and the state account is not passed to CPI.
+    match args.payload_kind() {
         value if value == CommitPayloadKind::FullData.value() => {
-            CommitStateUpdate::FullData(args.payload())
+            let state_update = FullDataUpdate(args.payload());
+
+            // return: 162 CU
+
+            let input = CommitFinalizeInput {
+                commit_seq: args.commit_seq(),
+                lamports: args.lamports(),
+                allow_undelegation: args.allow_undelegation(),
+                state_update,
+            };
+
+            // return: 201 CU
+
+            unsafe {
+                apply_commit_finalize(
+                    current_validator,
+                    delegated_account,
+                    delegation_state,
+                    delegation_cluster,
+                    input,
+                )
+            }
         }
         value if value == CommitPayloadKind::Diff.value() => {
-            CommitStateUpdate::Diff(dpi::diff::DiffSet::try_new(
-                args.payload(),
-            )?)
-        }
-        _ => return Err(ProgramError::InvalidInstructionData),
-    };
+            let state_update =
+                DiffUpdate(dpi::diff::DiffSet::try_new(args.payload())?);
 
-    apply_commit_finalize(
-        current_validator,
-        delegated_account,
-        delegation_state,
-        delegation_cluster,
-        CommitFinalizeInput {
-            commit_seq: args.commit_seq(),
-            lamports: args.lamports(),
-            owner: args.owner(),
-            allow_undelegation: args.allow_undelegation(),
-            state_update,
-        },
-    )
+            // return: 162 CU
+
+            let input = CommitFinalizeInput {
+                commit_seq: args.commit_seq(),
+                lamports: args.lamports(),
+                allow_undelegation: args.allow_undelegation(),
+                state_update,
+            };
+
+            // return: 201 CU
+
+            unsafe {
+                apply_commit_finalize(
+                    current_validator,
+                    delegated_account,
+                    delegation_state,
+                    delegation_cluster,
+                    input,
+                )
+            }
+        }
+        _ => Err(ProgramError::InvalidInstructionData),
+    }
 }
