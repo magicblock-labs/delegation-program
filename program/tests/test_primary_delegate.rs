@@ -159,7 +159,7 @@ async fn test_delegate_rejects_noncanonical_delegation_state() {
         ),
     )
     .unwrap();
-    instruction.accounts[6].pubkey = noncanonical_state;
+    instruction.accounts[7].pubkey = noncanonical_state;
 
     let result = submit_instruction(&context, instruction).await;
     assert!(
