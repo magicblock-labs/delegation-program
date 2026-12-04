@@ -33,7 +33,7 @@ pub enum DlpV2Instruction {
     ChallengerReveal = 110,
     /// Applies resolver decision for a v2 challenge.
     ResolveDispute = 111,
-    /// Delegates an account to one delegation cluster.
+    /// Delegates one or more accounts to one delegation cluster.
     Delegate = 112,
     /// Commits and immediately applies inline state for a Direct cluster.
     CommitFinalize = 113,

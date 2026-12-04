@@ -1,10 +1,11 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::delegate,
+    instruction_builder::{delegate, delegate_many, DelegateEntry},
     legacy::pda::DELEGATE_BUFFER_TAG,
     pda::{delegation_state_pda, DELEGATION_STATE_SEED},
-    DelegateArgs, DelegationSeed, DelegationState, UndelegationRequester,
+    DelegateArgs, DelegationSeed, DelegationState, DlpV2Instruction,
+    UndelegationRequester,
 };
 use solana_program::{
     account_info::AccountInfo,
@@ -26,7 +27,7 @@ use solana_sdk::{
     transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
-use wheels::layout::Decodable;
+use wheels::layout::{Decodable, Encodable};
 
 #[allow(dead_code)]
 mod fixtures;
@@ -36,33 +37,42 @@ use crate::fixtures::v2::{direct_cluster_args, initialize_delegation_cluster};
 const OWNER_PROGRAM_ID: Pubkey =
     solana_sdk::pubkey!("4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4EVRtnYHk");
 const DELEGATED_ACCOUNT_SEED: &[u8] = b"primary-delegated";
-const DELEGATED_ACCOUNT_DATA: &[u8] = b"primary account data";
+const SECOND_DELEGATED_ACCOUNT_SEED: &[u8] = b"secondary-delegated";
 const DELEGATE_BUFFER_DATA: &[u8] = b"delegate buffer data";
+const SECOND_DELEGATE_BUFFER_DATA: &[u8] = b"another buffer value";
+
+struct DelegateTestAccount {
+    address: Pubkey,
+    bump: u8,
+    seed: &'static [u8],
+    buffer_data: &'static [u8],
+}
 
 struct DelegateTestContext {
     banks: BanksClient,
     payer: Keypair,
-    delegated_account: Pubkey,
-    delegated_account_bump: u8,
+    accounts: Vec<DelegateTestAccount>,
     delegation_cluster: Pubkey,
 }
 
 #[tokio::test]
 async fn test_delegate_creates_cluster_bound_delegation_state() {
     let context = setup_delegate_test().await;
+    let delegated = &context.accounts[0];
     let delegation_state =
-        delegation_state_pda(&context.delegated_account.to_bytes().into());
+        delegation_state_pda(&delegated.address.to_bytes().into());
     let (_, expected_state_bump) = Pubkey::find_program_address(
-        &[DELEGATION_STATE_SEED, context.delegated_account.as_ref()],
+        &[DELEGATION_STATE_SEED, delegated.address.as_ref()],
         &dpi::id(),
     );
 
     let result = submit_delegate(
         &context,
-        DelegateArgs::new(
-            context.delegated_account_bump,
+        DelegateEntry::new(
+            delegated.address,
+            delegated.bump,
             vec![DelegationSeed {
-                value: DELEGATED_ACCOUNT_SEED.to_vec(),
+                value: delegated.seed.to_vec(),
             }],
         ),
     )
@@ -71,12 +81,12 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
 
     let delegated_account = context
         .banks
-        .get_account(context.delegated_account)
+        .get_account(delegated.address)
         .await
         .unwrap()
         .unwrap();
     assert_eq!(delegated_account.owner, dpi::id());
-    assert_eq!(delegated_account.data, DELEGATE_BUFFER_DATA);
+    assert_eq!(delegated_account.data, delegated.buffer_data);
 
     let state_account = context
         .banks
@@ -87,7 +97,7 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
     let state = DelegationState::decode(&state_account.data).unwrap();
     assert_eq!(state.discriminator(), DelegationState::DISCRIMINATOR);
     assert_eq!(state.bump(), expected_state_bump);
-    assert_eq!(*state.delegated_account(), context.delegated_account);
+    assert_eq!(*state.delegated_account(), delegated.address);
     assert_eq!(*state.delegation_cluster(), context.delegation_cluster);
     assert_eq!(*state.original_owner(), OWNER_PROGRAM_ID);
     assert_eq!(*state.rent_payer(), context.payer.pubkey());
@@ -106,56 +116,38 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
 #[tokio::test]
 async fn test_delegate_rejects_noncanonical_delegation_state() {
     let context = setup_delegate_test().await;
+    let delegated = &context.accounts[0];
     let (_, canonical_bump) = Pubkey::find_program_address(
-        &[DELEGATION_STATE_SEED, context.delegated_account.as_ref()],
+        &[DELEGATION_STATE_SEED, delegated.address.as_ref()],
         &dpi::id(),
     );
     let noncanonical_state = (0..canonical_bump)
         .rev()
         .find_map(|bump| {
             Pubkey::create_program_address(
-                &[
-                    DELEGATION_STATE_SEED,
-                    context.delegated_account.as_ref(),
-                    &[bump],
-                ],
+                &[DELEGATION_STATE_SEED, delegated.address.as_ref(), &[bump]],
                 &dpi::id(),
             )
             .ok()
         })
         .expect("another valid DelegationState bump");
 
-    let mut inner = delegate(
+    let mut instruction = delegate(
         context.payer.pubkey(),
-        context.delegated_account,
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
-        DelegateArgs::new(
-            context.delegated_account_bump,
+        DelegateEntry::new(
+            delegated.address,
+            delegated.bump,
             vec![DelegationSeed {
-                value: DELEGATED_ACCOUNT_SEED.to_vec(),
+                value: delegated.seed.to_vec(),
             }],
         ),
     )
     .unwrap();
-    inner.accounts[1].is_signer = false;
-    inner.accounts[4].pubkey = noncanonical_state;
-    inner
-        .accounts
-        .push(AccountMeta::new_readonly(dpi::id(), false));
-    let outer = Instruction {
-        program_id: OWNER_PROGRAM_ID,
-        accounts: inner.accounts,
-        data: inner.data,
-    };
-    let transaction = Transaction::new_signed_with_payer(
-        &[outer],
-        Some(&context.payer.pubkey()),
-        &[&context.payer],
-        context.banks.get_latest_blockhash().await.unwrap(),
-    );
-    let result = context.banks.process_transaction(transaction).await;
+    instruction.accounts[6].pubkey = noncanonical_state;
 
+    let result = submit_instruction(&context, instruction).await;
     assert!(
         matches!(
             &result,
@@ -177,12 +169,119 @@ async fn test_delegate_rejects_noncanonical_delegation_state() {
 }
 
 #[tokio::test]
+async fn test_delegate_delegates_multiple_accounts_atomically() {
+    let context = setup_delegate_test().await;
+    let instruction = delegate_many(
+        context.payer.pubkey(),
+        OWNER_PROGRAM_ID,
+        context.delegation_cluster,
+        context
+            .accounts
+            .iter()
+            .map(|account| {
+                DelegateEntry::new(
+                    account.address,
+                    account.bump,
+                    vec![DelegationSeed {
+                        value: account.seed.to_vec(),
+                    }],
+                )
+            })
+            .collect(),
+    )
+    .unwrap();
+
+    assert!(submit_instruction(&context, instruction).await.is_ok());
+
+    for expected in &context.accounts {
+        let delegated_account = context
+            .banks
+            .get_account(expected.address)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(delegated_account.data, expected.buffer_data);
+
+        let state_account = context
+            .banks
+            .get_account(delegation_state_pda(
+                &expected.address.to_bytes().into(),
+            ))
+            .await
+            .unwrap()
+            .unwrap();
+        let state = DelegationState::decode(&state_account.data).unwrap();
+        assert_eq!(*state.delegated_account(), expected.address);
+        assert_eq!(*state.delegation_cluster(), context.delegation_cluster);
+        assert_eq!(*state.original_owner(), OWNER_PROGRAM_ID);
+        assert_eq!(*state.rent_payer(), context.payer.pubkey());
+        assert_eq!(state.lamports(), delegated_account.lamports);
+    }
+}
+
+#[tokio::test]
+async fn test_delegate_rolls_back_batch_when_one_entry_is_invalid() {
+    let context = setup_delegate_test().await;
+    let first = &context.accounts[0];
+    let second = &context.accounts[1];
+    let instruction = delegate_many(
+        context.payer.pubkey(),
+        OWNER_PROGRAM_ID,
+        context.delegation_cluster,
+        vec![
+            DelegateEntry::new(
+                first.address,
+                first.bump,
+                vec![DelegationSeed {
+                    value: first.seed.to_vec(),
+                }],
+            ),
+            DelegateEntry::new(
+                second.address,
+                second.bump,
+                vec![DelegationSeed {
+                    value: b"wrong-seed".to_vec(),
+                }],
+            ),
+        ],
+    )
+    .unwrap();
+
+    let result = submit_instruction(&context, instruction).await;
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidSeeds
+                )
+            ))
+        ),
+        "unexpected result: {result:?}"
+    );
+
+    for account in &context.accounts {
+        assert!(context
+            .banks
+            .get_account(delegation_state_pda(
+                &account.address.to_bytes().into()
+            ))
+            .await
+            .unwrap()
+            .is_none());
+    }
+}
+
+#[tokio::test]
 async fn test_delegate_rejects_wrong_delegated_account_seeds() {
     let context = setup_delegate_test().await;
+    let delegated = &context.accounts[0];
     let result = submit_delegate(
         &context,
-        DelegateArgs::new(
-            context.delegated_account_bump,
+        DelegateEntry::new(
+            delegated.address,
+            delegated.bump,
             vec![DelegationSeed {
                 value: b"wrong-seed".to_vec(),
             }],
@@ -204,12 +303,77 @@ async fn test_delegate_rejects_wrong_delegated_account_seeds() {
     );
     assert!(context
         .banks
-        .get_account(delegation_state_pda(
-            &context.delegated_account.to_bytes().into()
-        ))
+        .get_account(delegation_state_pda(&delegated.address.to_bytes().into()))
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn test_delegate_rejects_empty_batch() {
+    let context = setup_delegate_test().await;
+    let instruction = Instruction {
+        program_id: dpi::id(),
+        accounts: vec![
+            AccountMeta::new(context.payer.pubkey(), true),
+            AccountMeta::new_readonly(OWNER_PROGRAM_ID, false),
+            AccountMeta::new_readonly(context.delegation_cluster, false),
+            AccountMeta::new_readonly(system_program::id(), false),
+        ],
+        data: [
+            DlpV2Instruction::Delegate.to_vec(),
+            DelegateArgs { entries: vec![] }.encode().unwrap(),
+        ]
+        .concat(),
+    };
+
+    let result = submit_instruction(&context, instruction).await;
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidInstructionData
+                )
+            ))
+        ),
+        "unexpected result: {result:?}"
+    );
+}
+
+#[tokio::test]
+async fn test_delegate_rejects_mismatched_entries_and_accounts() {
+    let context = setup_delegate_test().await;
+    let delegated = &context.accounts[0];
+    let mut instruction = delegate(
+        context.payer.pubkey(),
+        OWNER_PROGRAM_ID,
+        context.delegation_cluster,
+        DelegateEntry::new(
+            delegated.address,
+            delegated.bump,
+            vec![DelegationSeed {
+                value: delegated.seed.to_vec(),
+            }],
+        ),
+    )
+    .unwrap();
+    instruction.accounts.pop();
+
+    let result = submit_instruction(&context, instruction).await;
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidInstructionData
+                )
+            ))
+        ),
+        "unexpected result: {result:?}"
+    );
 }
 
 #[tokio::test]
@@ -252,10 +416,9 @@ async fn test_delegate_rejects_non_system_owner_for_on_curve_account() {
     .await;
     let instruction = delegate(
         payer.pubkey(),
-        delegated_account.pubkey(),
         OWNER_PROGRAM_ID,
         delegation_cluster,
-        DelegateArgs::new(0, vec![]),
+        DelegateEntry::new(delegated_account.pubkey(), 0, vec![]),
     )
     .unwrap();
     let transaction = Transaction::new_signed_with_payer(
@@ -292,40 +455,47 @@ async fn setup_delegate_test() -> DelegateTestContext {
     );
     program_test.prefer_bpf(true);
 
-    let (delegated_account, delegated_account_bump) =
-        Pubkey::find_program_address(
-            &[DELEGATED_ACCOUNT_SEED],
-            &OWNER_PROGRAM_ID,
-        );
-    let delegate_buffer = Pubkey::find_program_address(
-        &[DELEGATE_BUFFER_TAG, delegated_account.as_ref()],
-        &OWNER_PROGRAM_ID,
-    )
-    .0;
     let config_authority = Keypair::new();
+    let mut delegated_accounts = Vec::new();
+    for (seed, buffer_data) in [
+        (DELEGATED_ACCOUNT_SEED, DELEGATE_BUFFER_DATA),
+        (SECOND_DELEGATED_ACCOUNT_SEED, SECOND_DELEGATE_BUFFER_DATA),
+    ] {
+        let (address, bump) =
+            Pubkey::find_program_address(&[seed], &OWNER_PROGRAM_ID);
+        let delegate_buffer = Pubkey::find_program_address(
+            &[DELEGATE_BUFFER_TAG, address.as_ref()],
+            &OWNER_PROGRAM_ID,
+        )
+        .0;
 
-    program_test.add_account(
-        delegated_account,
-        Account {
-            lamports: Rent::default()
-                .minimum_balance(DELEGATED_ACCOUNT_DATA.len()),
-            data: DELEGATED_ACCOUNT_DATA.to_vec(),
-            owner: dpi::id(),
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        delegate_buffer,
-        Account {
-            lamports: Rent::default()
-                .minimum_balance(DELEGATE_BUFFER_DATA.len()),
-            data: DELEGATE_BUFFER_DATA.to_vec(),
-            owner: OWNER_PROGRAM_ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
+        program_test.add_account(
+            address,
+            Account {
+                lamports: Rent::default().minimum_balance(buffer_data.len()),
+                data: vec![0; buffer_data.len()],
+                owner: dpi::id(),
+                executable: false,
+                rent_epoch: 0,
+            },
+        );
+        program_test.add_account(
+            delegate_buffer,
+            Account {
+                lamports: Rent::default().minimum_balance(buffer_data.len()),
+                data: buffer_data.to_vec(),
+                owner: OWNER_PROGRAM_ID,
+                executable: false,
+                rent_epoch: 0,
+            },
+        );
+        delegated_accounts.push(DelegateTestAccount {
+            address,
+            bump,
+            seed,
+            buffer_data,
+        });
+    }
     program_test.add_account(
         config_authority.pubkey(),
         Account {
@@ -350,26 +520,36 @@ async fn setup_delegate_test() -> DelegateTestContext {
     DelegateTestContext {
         banks,
         payer,
-        delegated_account,
-        delegated_account_bump,
+        accounts: delegated_accounts,
         delegation_cluster,
     }
 }
 
 async fn submit_delegate(
     context: &DelegateTestContext,
-    args: DelegateArgs,
+    entry: DelegateEntry,
 ) -> Result<(), solana_program_test::BanksClientError> {
-    let inner = delegate(
-        context.payer.pubkey(),
-        context.delegated_account,
-        OWNER_PROGRAM_ID,
-        context.delegation_cluster,
-        args,
+    submit_instruction(
+        context,
+        delegate(
+            context.payer.pubkey(),
+            OWNER_PROGRAM_ID,
+            context.delegation_cluster,
+            entry,
+        )
+        .unwrap(),
     )
-    .unwrap();
+    .await
+}
+
+async fn submit_instruction(
+    context: &DelegateTestContext,
+    inner: Instruction,
+) -> Result<(), solana_program_test::BanksClientError> {
     let mut accounts = inner.accounts;
-    accounts[1].is_signer = false;
+    for index in (4..accounts.len()).step_by(3) {
+        accounts[index].is_signer = false;
+    }
     accounts.push(AccountMeta::new_readonly(dpi::id(), false));
     let outer = Instruction {
         program_id: OWNER_PROGRAM_ID,
@@ -391,8 +571,12 @@ fn owner_program_processor(
     accounts: &[AccountInfo],
     data: &[u8],
 ) -> ProgramResult {
-    let [payer, delegated_account, original_owner, delegate_buffer, delegation_state, delegation_cluster, system_program, dlp_program] =
-        accounts
+    let Some((dlp_program, instruction_accounts)) = accounts.split_last()
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+    let [_payer, original_owner, _delegation_cluster, _system_program, account_triplets @ ..] =
+        instruction_accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
@@ -400,28 +584,51 @@ fn owner_program_processor(
         return Err(ProgramError::IncorrectProgramId);
     }
 
+    let mut metas = Vec::with_capacity(instruction_accounts.len());
+    for (index, account) in instruction_accounts.iter().enumerate() {
+        let is_signer = index == 0 || (index >= 4 && (index - 4) % 3 == 0);
+        metas.push(if account.is_writable {
+            AccountMeta::new(*account.key, is_signer)
+        } else {
+            AccountMeta::new_readonly(*account.key, is_signer)
+        });
+    }
     let instruction = Instruction {
         program_id: dpi::id(),
-        accounts: vec![
-            AccountMeta::new(*payer.key, true),
-            AccountMeta::new(*delegated_account.key, true),
-            AccountMeta::new_readonly(*original_owner.key, false),
-            AccountMeta::new(*delegate_buffer.key, false),
-            AccountMeta::new(*delegation_state.key, false),
-            AccountMeta::new_readonly(*delegation_cluster.key, false),
-            AccountMeta::new_readonly(*system_program.key, false),
-        ],
+        accounts: metas,
         data: data.to_vec(),
     };
-    let delegated_account_bump =
+
+    let primary_bump =
         [
             Pubkey::find_program_address(&[DELEGATED_ACCOUNT_SEED], program_id)
                 .1,
         ];
-
-    invoke_signed(
-        &instruction,
-        accounts,
-        &[&[DELEGATED_ACCOUNT_SEED, &delegated_account_bump]],
+    let secondary_bump = [Pubkey::find_program_address(
+        &[SECOND_DELEGATED_ACCOUNT_SEED],
+        program_id,
     )
+    .1];
+    let primary_signer = [DELEGATED_ACCOUNT_SEED, primary_bump.as_slice()];
+    let secondary_signer =
+        [SECOND_DELEGATED_ACCOUNT_SEED, secondary_bump.as_slice()];
+    let primary_account =
+        Pubkey::create_program_address(&primary_signer, program_id)?;
+    let secondary_account =
+        Pubkey::create_program_address(&secondary_signer, program_id)?;
+    let mut signers: Vec<&[&[u8]]> = Vec::new();
+    for account_triplet in account_triplets.chunks(3) {
+        let Some(delegated_account) = account_triplet.first() else {
+            continue;
+        };
+        if delegated_account.key == &primary_account {
+            signers.push(&primary_signer);
+        } else if delegated_account.key == &secondary_account {
+            signers.push(&secondary_signer);
+        } else {
+            return Err(ProgramError::InvalidSeeds);
+        }
+    }
+
+    invoke_signed(&instruction, accounts, &signers)
 }

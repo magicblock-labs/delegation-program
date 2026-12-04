@@ -10,7 +10,7 @@ pub struct DelegationSeed {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[variable_offset_layout(buffer_offset = any)]
-pub struct DelegateArgs {
+pub struct DelegateAccountArgs {
     /// Bump for the owner-program delegate buffer PDA.
     /// Set by the instruction builder.
     pub delegate_buffer_bump: u8,
@@ -25,12 +25,11 @@ pub struct DelegateArgs {
     pub seeds: Vec<DelegationSeed>,
 }
 
-impl DelegateArgs {
-    pub fn new(delegated_account_bump: u8, seeds: Vec<DelegationSeed>) -> Self {
-        Self {
-            delegate_buffer_bump: 0,
-            delegated_account_bump,
-            seeds,
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[variable_offset_layout(buffer_offset = any)]
+pub struct DelegateArgs {
+    /// Delegated-account arguments, in the same order as the account triplets.
+    #[flexible = 1]
+    #[element_size = variable]
+    pub entries: Vec<DelegateAccountArgs>,
 }
