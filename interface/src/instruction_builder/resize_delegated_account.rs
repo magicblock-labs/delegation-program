@@ -12,6 +12,9 @@ use crate::{
 
 /// Builds one delegated-account resize step for an upcoming commit.
 ///
+/// `Some(args)` starts and records a resize operation. `None` continues the
+/// operation already stored in DelegationState.
+///
 /// This instruction owns the rare resize and rent mutations so the steady-state
 /// `CommitFinalize*` paths can keep cluster-wide accounts read-only and finalize
 /// different delegated accounts in parallel.
@@ -19,8 +22,18 @@ pub fn resize_delegated_account(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
     delegated_account: Pubkey,
-    args: ResizeDelegatedAccountArgs,
+    args: Option<ResizeDelegatedAccountArgs>,
 ) -> Result<Instruction, DataLayoutError> {
+    let data = if let Some(args) = args {
+        [
+            DlpV2Instruction::ResizeDelegatedAccount.to_vec(),
+            args.encode()?,
+        ]
+        .concat()
+    } else {
+        DlpV2Instruction::ResizeDelegatedAccount.to_vec()
+    };
+
     Ok(Instruction {
         program_id: crate::id().modernize(),
         accounts: vec![
@@ -37,15 +50,12 @@ pub fn resize_delegated_account(
                 false,
             ),
         ],
-        data: [
-            DlpV2Instruction::ResizeDelegatedAccount.to_vec(),
-            args.encode()?,
-        ]
-        .concat(),
+        data,
     })
 }
 
-/// Builds every resize step needed to reach `target_data_len`.
+/// Builds the initialized resize step and every empty continuation needed to
+/// reach `target_data_len`.
 pub fn resize_delegated_account_instructions(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
@@ -60,15 +70,23 @@ pub fn resize_delegated_account_instructions(
     );
     let mut instructions = Vec::with_capacity(step_count);
 
-    for _ in 0..step_count {
+    if step_count != 0 {
         instructions.push(resize_delegated_account(
             current_validator,
             delegation_cluster,
             delegated_account,
-            ResizeDelegatedAccountArgs {
+            Some(ResizeDelegatedAccountArgs {
                 commit_seq,
                 target_data_len,
-            },
+            }),
+        )?);
+    }
+    for _ in 1..step_count {
+        instructions.push(resize_delegated_account(
+            current_validator,
+            delegation_cluster,
+            delegated_account,
+            None,
         )?);
     }
 

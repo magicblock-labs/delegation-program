@@ -113,6 +113,10 @@ pub fn process_undelegate(
             delegation_rent_payer.address(),
             DlpError::InvalidReimbursementAddressForDelegationRent
         );
+        require!(
+            state.resize_args().is_none(),
+            DlpError::InvalidDelegatedState
+        );
         match state.undelegation_requester() {
             value if value == UndelegationRequester::Validator.value() => {}
             value if value == UndelegationRequester::None.value() => {

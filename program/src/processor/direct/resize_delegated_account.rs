@@ -23,16 +23,38 @@ use crate::{
     },
 };
 
-/// Resize a delegated account by one runtime-permitted step before finalization.
+/// Resizes a delegated account before its next commit is finalized.
 ///
-/// Growth may require multiple calls. Shrinking always completes in one call.
-/// Every successful call keeps the cached rent reserve synchronized with the
-/// account's resulting data length.
+/// The first call provides the commit sequence and final target length. The
+/// instruction records them in DelegationState and performs the first resize
+/// step. If growth needs more than one call, later calls reuse the stored values
+/// and therefore contain no additional instruction data. Shrinking completes in
+/// one call.
 ///
-/// Separating this rare shared mutation from `CommitFinalize*` is also a core
-/// design goal: the steady-state commit paths keep cluster-wide accounts
-/// read-only or absent, allowing different delegated accounts in one cluster to
-/// finalize in parallel.
+/// # Guarantees
+///
+/// The stored resize arguments remain until the matching `CommitFinalize*`
+/// succeeds. Together, `ResizeDelegatedAccount`, `CommitFinalize*`, and
+/// `Undelegate` guarantee that:
+///
+/// - later resize calls cannot replace the stored sequence or target;
+/// - finalization must use that sequence and reach the complete target length;
+/// - a different resize operation cannot begin while one is pending;
+/// - `Undelegate` cannot return the account while a resize is pending;
+/// - successful finalization clears the stored arguments, while a failed
+///   transaction leaves the previous state unchanged.
+///
+/// Each resize step moves rent between the delegated account and SurplusVault
+/// and keeps the cached rent reserve in sync with the resulting account length.
+///
+/// # Design goal: preserve commit parallelism
+///
+/// Resizing may move rent through the cluster's shared SurplusVault. Performing
+/// that work inside `CommitFinalize*` would force otherwise independent commits
+/// to run one at a time because they would write to the same account. Keeping
+/// it in this separate instruction lets normal commits avoid writable
+/// cluster-wide accounts, so different delegated accounts in the same cluster
+/// can finalize in parallel.
 ///
 /// Accounts:
 /// 0: `[signer]`           current validator
@@ -57,16 +79,8 @@ pub fn process_resize_delegated_account(
     require_owned_by!(delegated_account, &crate::fast::ID);
     require!(delegated_account.is_writable(), ProgramError::Immutable);
 
-    let args = ResizeDelegatedAccountArgs::decode(data)?;
-    require_le!(
-        args.target_data_len() as usize,
-        StateBuffer::MAX_ACCOUNT_DATA_LEN,
-        ProgramError::InvalidInstructionData
-    );
-
-    let state_data = delegation_state.try_borrow()?;
-    let state = DelegationState::decode(state_data.as_ref())?;
-    let state_bump = [state.bump()];
+    let mut state = DelegationState::decode_mut(delegation_state)?;
+    let state_bump = [state.as_view().bump()];
     // The bump was validated when the PDA was initialized. Hash the complete
     // PDA preimage directly to avoid repeating the curve check.
     dpi::require_initialized_pda_fast!(
@@ -80,18 +94,53 @@ pub fn process_resize_delegated_account(
         ],
         false
     );
-    validate_commit_state(delegation_cluster, &state, args.commit_seq())?;
+    let current_data_len = delegated_account.data_len();
+    let resize_args = state
+        .as_view()
+        .resize_args()
+        .map(|args| (args.commit_seq(), args.target_data_len() as usize));
+    let (commit_seq, target_data_len) =
+        if let Some((commit_seq, target_data_len)) = resize_args {
+            require!(data.is_empty(), ProgramError::InvalidInstructionData);
+            (commit_seq, target_data_len)
+        } else {
+            require!(
+                data.len() == ResizeDelegatedAccountArgs::DATA_LEN,
+                ProgramError::InvalidInstructionData
+            );
+            // SAFETY: The exact-length check covers both fixed-size fields.
+            let args =
+                unsafe { ResizeDelegatedAccountArgs::decode_unchecked(data) };
+            let target_data_len = args.target_data_len() as usize;
+            require_ne!(
+                current_data_len,
+                target_data_len,
+                ProgramError::InvalidInstructionData
+            );
+            state
+                .resize_args_mut()
+                .set(Some(&ResizeDelegatedAccountArgs {
+                    commit_seq: args.commit_seq(),
+                    target_data_len: args.target_data_len(),
+                }))?;
+            (args.commit_seq(), target_data_len)
+        };
+    require_le!(
+        target_data_len,
+        StateBuffer::MAX_ACCOUNT_DATA_LEN,
+        ProgramError::InvalidInstructionData
+    );
+    validate_commit_state(delegation_cluster, &state.as_view(), commit_seq)?;
 
     // An owner request still needs the validator's final resize and commit. A
     // validator request means that final commit already authorized the exit.
     require_ne!(
-        state.undelegation_requester(),
+        state.as_view().undelegation_requester(),
         UndelegationRequester::Validator.value(),
         DlpError::AlreadyUndelegated
     );
 
-    let rent_reserve_lamports = state.rent_reserve_lamports();
-    drop(state_data);
+    let rent_reserve_lamports = state.as_view().rent_reserve_lamports();
 
     let cluster_data = delegation_cluster.try_borrow()?;
     let cluster = DelegationCluster::decode(cluster_data.as_ref())?;
@@ -105,8 +154,6 @@ pub fn process_resize_delegated_account(
         DlpError::InvalidDelegatedState
     );
 
-    let current_data_len = delegated_account.data_len();
-    let target_data_len = args.target_data_len() as usize;
     if current_data_len == target_data_len {
         return Ok(());
     }
@@ -144,7 +191,7 @@ pub fn process_resize_delegated_account(
         surplus_vault.lamports_increment_by(released_rent)?;
     }
 
-    DelegationState::decode_mut(delegation_state)?
+    state
         .rent_reserve_lamports_mut()
         .set(next_rent_reserve_lamports);
 

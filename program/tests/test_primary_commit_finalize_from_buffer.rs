@@ -101,6 +101,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
     assert_eq!(state.last_commit_seq(), 1);
     assert_eq!(state.delegated_lamports(), INITIAL_LAMPORTS);
     assert_eq!(state.rent_reserve_lamports(), target_rent);
+    assert!(state.resize_args().is_none());
     assert_eq!(
         context.banks.get_balance(surplus_vault).await.unwrap(),
         surplus_vault_lamports - (target_rent - initial_rent)
@@ -148,6 +149,27 @@ async fn test_resize_delegated_account_synchronizes_each_growth_step() {
     .into_iter()
     .enumerate()
     {
+        let resize = if index == 0 {
+            resize_delegated_account(
+                context.current_validator.pubkey(),
+                context.delegation_cluster,
+                context.delegated_account,
+                Some(dpi::ResizeDelegatedAccountArgs {
+                    commit_seq: 1,
+                    target_data_len: target_len as u32,
+                }),
+            )
+            .unwrap()
+        } else {
+            resize_delegated_account(
+                context.current_validator.pubkey(),
+                context.delegation_cluster,
+                context.delegated_account,
+                None,
+            )
+            .unwrap()
+        };
+
         // Give each otherwise identical preparation transaction a unique
         // message so program-test executes every growth step.
         submit_instructions(
@@ -158,16 +180,7 @@ async fn test_resize_delegated_account_synchronizes_each_growth_step() {
                     &context.current_validator.pubkey(),
                     index as u64 + 1,
                 ),
-                resize_delegated_account(
-                    context.current_validator.pubkey(),
-                    context.delegation_cluster,
-                    context.delegated_account,
-                    dpi::ResizeDelegatedAccountArgs {
-                        commit_seq: 1,
-                        target_data_len: target_len as u32,
-                    },
-                )
-                .unwrap(),
+                resize,
             ],
         )
         .await
@@ -191,7 +204,112 @@ async fn test_resize_delegated_account_synchronizes_each_growth_step() {
         assert_eq!(delegated_account.data.len(), expected_len);
         assert_eq!(delegated_account.lamports, expected_rent);
         assert_eq!(state.rent_reserve_lamports(), expected_rent);
+        let resize_args = state.resize_args().unwrap();
+        assert_eq!(resize_args.commit_seq(), 1);
+        assert_eq!(resize_args.target_data_len(), target_len as u32);
     }
+}
+
+#[tokio::test]
+async fn test_resize_delegated_account_rejects_empty_first_step() {
+    let initial_data = vec![7; 128];
+    let context = setup_test(&initial_data).await;
+
+    let result = submit_instructions(
+        &context,
+        vec![resize_delegated_account(
+            context.current_validator.pubkey(),
+            context.delegation_cluster,
+            context.delegated_account,
+            None,
+        )
+        .unwrap()],
+    )
+    .await;
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidInstructionData
+                )
+            ))
+        ),
+        "unexpected result: {result:?}"
+    );
+
+    let state_account = context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(DelegationState::decode(&state_account.data)
+        .unwrap()
+        .resize_args()
+        .is_none());
+}
+
+#[tokio::test]
+async fn test_commit_finalize_rejects_intermediate_resize_length() {
+    let initial_data = b"initial data";
+    let context = setup_test(initial_data).await;
+    let growth_step = pinocchio::account::MAX_PERMITTED_DATA_INCREASE;
+    let intermediate_len = initial_data.len() + growth_step;
+    let target_len = intermediate_len + growth_step + 17;
+    let intermediate_state = vec![9; intermediate_len];
+
+    upload_payload(&context, 1, &intermediate_state).await;
+    submit_instructions(
+        &context,
+        vec![resize_delegated_account(
+            context.current_validator.pubkey(),
+            context.delegation_cluster,
+            context.delegated_account,
+            Some(dpi::ResizeDelegatedAccountArgs {
+                commit_seq: 1,
+                target_data_len: target_len as u32,
+            }),
+        )
+        .unwrap()],
+    )
+    .await
+    .unwrap();
+
+    let result = submit_instructions(
+        &context,
+        vec![finalize_instruction(
+            &context,
+            1,
+            CommitPayloadKind::FullData,
+        )],
+    )
+    .await;
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::Custom(code)
+                )
+            )) if *code == dpi::error::DlpError::InvalidDelegatedState as u32
+        ),
+        "unexpected result: {result:?}"
+    );
+
+    let state_account = context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .unwrap();
+    let state = DelegationState::decode(&state_account.data).unwrap();
+    let resize_args = state.resize_args().unwrap();
+    assert_eq!(state.last_commit_seq(), 0);
+    assert_eq!(resize_args.commit_seq(), 1);
+    assert_eq!(resize_args.target_data_len(), target_len as u32);
 }
 
 #[tokio::test]
@@ -215,10 +333,10 @@ async fn test_resize_delegated_account_shrinks_and_preserves_direct_top_up() {
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
-        dpi::ResizeDelegatedAccountArgs {
+        Some(dpi::ResizeDelegatedAccountArgs {
             commit_seq: 1,
             target_data_len: target_len as u32,
-        },
+        }),
     )
     .unwrap();
     submit_instructions(&context, vec![top_up, resize])
@@ -243,9 +361,91 @@ async fn test_resize_delegated_account_shrinks_and_preserves_direct_top_up() {
     assert_eq!(delegated_account.lamports, target_rent + direct_top_up);
     assert_eq!(state.rent_reserve_lamports(), target_rent);
     assert_eq!(state.delegated_lamports(), INITIAL_LAMPORTS);
+    let resize_args = state.resize_args().unwrap();
+    assert_eq!(resize_args.commit_seq(), 1);
+    assert_eq!(resize_args.target_data_len(), target_len as u32);
     assert_eq!(
         context.banks.get_balance(surplus_vault).await.unwrap(),
         initial_vault_lamports + initial_rent - target_rent
+    );
+}
+
+#[tokio::test]
+async fn test_resize_delegated_account_rejects_new_target_for_same_commit() {
+    let initial_data = vec![7; 128];
+    let context = setup_test(&initial_data).await;
+    let target_len = 16;
+    let target_rent = Rent::default().minimum_balance(target_len);
+    let surplus_vault = surplus_vault_pda(&context.delegation_cluster);
+
+    submit_instructions(
+        &context,
+        vec![resize_delegated_account(
+            context.current_validator.pubkey(),
+            context.delegation_cluster,
+            context.delegated_account,
+            Some(dpi::ResizeDelegatedAccountArgs {
+                commit_seq: 1,
+                target_data_len: target_len as u32,
+            }),
+        )
+        .unwrap()],
+    )
+    .await
+    .unwrap();
+    let vault_lamports =
+        context.banks.get_balance(surplus_vault).await.unwrap();
+
+    let result = submit_instructions(
+        &context,
+        vec![resize_delegated_account(
+            context.current_validator.pubkey(),
+            context.delegation_cluster,
+            context.delegated_account,
+            Some(dpi::ResizeDelegatedAccountArgs {
+                commit_seq: 1,
+                target_data_len: initial_data.len() as u32,
+            }),
+        )
+        .unwrap()],
+    )
+    .await;
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::InvalidInstructionData
+                )
+            ))
+        ),
+        "unexpected result: {result:?}"
+    );
+
+    let delegated_account = context
+        .banks
+        .get_account(context.delegated_account)
+        .await
+        .unwrap()
+        .unwrap();
+    let state_account = context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .unwrap();
+    let state = DelegationState::decode(&state_account.data).unwrap();
+
+    assert_eq!(delegated_account.data, initial_data[..target_len]);
+    assert_eq!(delegated_account.lamports, target_rent);
+    assert_eq!(state.rent_reserve_lamports(), target_rent);
+    let resize_args = state.resize_args().unwrap();
+    assert_eq!(resize_args.commit_seq(), 1);
+    assert_eq!(resize_args.target_data_len(), target_len as u32);
+    assert_eq!(
+        context.banks.get_balance(surplus_vault).await.unwrap(),
+        vault_lamports
     );
 }
 
@@ -282,10 +482,10 @@ async fn test_resize_delegated_account_rejects_after_undelegation_commit() {
             context.current_validator.pubkey(),
             context.delegation_cluster,
             context.delegated_account,
-            dpi::ResizeDelegatedAccountArgs {
+            Some(dpi::ResizeDelegatedAccountArgs {
                 commit_seq: 2,
                 target_data_len: 16,
-            },
+            }),
         )
         .unwrap()],
     )
@@ -519,6 +719,7 @@ async fn setup_test(
             .minimum_balance(initial_data.len()),
         last_commit_seq: 0,
         undelegation_requester: UndelegationRequester::None.value(),
+        resize_args: None,
     }
     .encode()
     .unwrap();

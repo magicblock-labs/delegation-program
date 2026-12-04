@@ -155,6 +155,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
         rent_reserve_lamports,
         previous_undelegation_requester,
         next_undelegation_requester,
+        resize_args,
     ) = {
         let state = state.as_view();
         validate_commit_state(delegation_cluster, &state, input.commit_seq)?;
@@ -177,6 +178,9 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
             state.rent_reserve_lamports(),
             previous_undelegation_requester,
             next_undelegation_requester,
+            state.resize_args().map(|args| {
+                (args.commit_seq(), args.target_data_len() as usize)
+            }),
         )
     };
 
@@ -198,6 +202,18 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     );
 
     let next_data_len = input.state_update.data_len();
+    if let Some((resize_commit_seq, resize_target_data_len)) = resize_args {
+        require_eq!(
+            input.commit_seq,
+            resize_commit_seq,
+            DlpError::NonceOutOfOrder
+        );
+        require_eq!(
+            next_data_len,
+            resize_target_data_len,
+            DlpError::InvalidDelegatedState
+        );
+    }
     // CHECKPOINT: Parallel finalization across different delegated accounts is
     // a core design goal. Do not move resizing, rent movement, or any other
     // cluster-wide write into CommitFinalize*. ResizeDelegatedAccount owns those
@@ -215,6 +231,9 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     input.state_update.apply(account_data)?;
 
     state.last_commit_seq_mut().set(input.commit_seq);
+    if resize_args.is_some() {
+        state.resize_args_mut().set(None)?;
+    }
     if next_undelegation_requester != previous_undelegation_requester {
         *state.undelegation_requester_mut() = next_undelegation_requester;
     }

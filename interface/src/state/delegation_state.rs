@@ -1,6 +1,6 @@
 use wheels::fixed_offset_layout;
 
-use crate::compat::Pubkey;
+use crate::{compat::Pubkey, ResizeDelegatedAccountArgs};
 
 /// PDA: `["delegation-state", delegated_account]`.
 /// Created by `Delegate`; closed when the account is undelegated.
@@ -58,6 +58,13 @@ pub struct DelegationState {
 
     /// Who requested undelegation, stored as `UndelegationRequester::value()`.
     pub undelegation_requester: u8,
+
+    /// Resize operation awaiting its matching commit.
+    ///
+    /// The first resize step stores these arguments. Later steps carry no
+    /// instruction arguments and continue from this value. The matching commit
+    /// clears it only after applying the complete target state.
+    pub resize_args: Option<ResizeDelegatedAccountArgs>,
 }
 
 impl DelegationState {

@@ -453,6 +453,7 @@ async fn setup_undelegate_test_with_balances(
         rent_reserve_lamports: account_rent,
         last_commit_seq: 1,
         undelegation_requester: requester.value(),
+        resize_args: None,
     }
     .encode()
     .unwrap();

@@ -1,7 +1,9 @@
-use wheels::variable_offset_layout;
+use wheels::fixed_offset_layout;
 
+/// Uses a fixed layout because DelegationState also stores this value in its
+/// fixed-size `resize_args` option until the matching commit is finalized.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[variable_offset_layout(buffer_offset = any)]
+#[fixed_offset_layout(buffer_offset = any)]
 pub struct ResizeDelegatedAccountArgs {
     /// Next commit sequence number whose finalization needs this account size.
     pub commit_seq: u32,

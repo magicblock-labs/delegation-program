@@ -211,6 +211,7 @@ pub fn process_delegate(
         state.last_commit_seq_mut().set(0);
         *state.undelegation_requester_mut() =
             UndelegationRequester::None.value();
+        state.resize_args_mut().set(None)?;
 
         if !delegate_buffer.is_data_empty() {
             require_eq!(

@@ -336,6 +336,7 @@ async fn setup_pooled_transfer_test() -> PooledTransferTestContext {
             rent_reserve_lamports: account_rent,
             last_commit_seq: 0,
             undelegation_requester: UndelegationRequester::None.value(),
+            resize_args: None,
         }
         .encode()
         .unwrap();

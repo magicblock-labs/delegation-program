@@ -507,6 +507,7 @@ async fn setup_commit_finalize_test(
             .minimum_balance(INITIAL_DATA.len()),
         last_commit_seq: 0,
         undelegation_requester: undelegation_requester.value(),
+        resize_args: None,
     }
     .encode()
     .unwrap();
