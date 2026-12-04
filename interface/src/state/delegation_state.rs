@@ -28,16 +28,10 @@ pub struct DelegationState {
     /// Slot in which this delegation was created.
     pub delegation_slot: u64,
 
-    /// Lamports that are part of the delegated account state.
+    /// Delegated account balance when delegation completed.
     ///
-    /// This starts as the account balance when delegation completes and is
-    /// updated by each finalized commit. It includes any funding performed
-    /// before delegation completes, including the rent DLP adds to an empty,
-    /// zero-lamport account. DLP keeps enough lamports in the delegated account
-    /// to cover rent and pools the remaining balance in the cluster SurplusVault.
-    ///
-    /// Direct base-layer top-ups made after delegation are not included. Those
-    /// lamports are not considered delegated and remain on the base account.
+    /// This historical value is initialized once by Delegate and is not
+    /// updated by later commits.
     pub delegated_lamports: u64,
 
     /// Current minimum rent for the delegated account's data length.
@@ -64,22 +58,6 @@ impl DelegationState {
     pub const DISCRIMINATOR: [u8; 8] = *b"v2delst0";
     pub const MAX_SEEDS: usize = 8;
     pub const MAX_SEED_LEN: usize = 32;
-
-    /// Delegated lamports available above the account's rent reserve.
-    ///
-    /// A valid delegation state always has at least its cached rent reserve.
-    pub const fn surplus_lamports(&self) -> u64 {
-        self.delegated_lamports - self.rent_reserve_lamports
-    }
-}
-
-impl DelegationStateView<'_> {
-    /// Delegated lamports available above the account's rent reserve.
-    ///
-    /// A valid delegation state always has at least its cached rent reserve.
-    pub fn surplus_lamports(&self) -> u64 {
-        self.delegated_lamports() - self.rent_reserve_lamports()
-    }
 }
 
 /// Identifies who requested that a delegated account be undelegated.

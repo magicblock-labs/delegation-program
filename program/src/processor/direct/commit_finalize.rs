@@ -48,7 +48,6 @@ pub fn process_commit_finalize(
 
             let input = CommitFinalizeInput {
                 commit_seq: args.commit_seq(),
-                delegated_lamports: args.delegated_lamports(),
                 allow_undelegation: args.allow_undelegation(),
                 state_update,
             };
@@ -73,7 +72,6 @@ pub fn process_commit_finalize(
 
             let input = CommitFinalizeInput {
                 commit_seq: args.commit_seq(),
-                delegated_lamports: args.delegated_lamports(),
                 allow_undelegation: args.allow_undelegation(),
                 state_update,
             };

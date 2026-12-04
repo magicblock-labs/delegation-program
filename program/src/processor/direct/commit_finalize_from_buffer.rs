@@ -40,7 +40,6 @@ pub fn process_commit_finalize_from_buffer(
     // SAFETY: The exact-length check covers this entirely fixed-size layout.
     let args = unsafe { CommitFinalizeFromBufferArgs::decode_unchecked(data) };
     let commit_seq = args.commit_seq();
-    let delegated_lamports = args.delegated_lamports();
     let allow_undelegation = args.allow_undelegation();
     let payload_kind = args.payload_kind();
 
@@ -95,7 +94,6 @@ pub fn process_commit_finalize_from_buffer(
                 delegation_cluster,
                 CommitFinalizeInput {
                     commit_seq,
-                    delegated_lamports,
                     allow_undelegation,
                     state_update: FullDataUpdate(payload),
                 },
@@ -109,7 +107,6 @@ pub fn process_commit_finalize_from_buffer(
                 delegation_cluster,
                 CommitFinalizeInput {
                     commit_seq,
-                    delegated_lamports,
                     allow_undelegation,
                     state_update: DiffUpdate(dpi::diff::DiffSet::try_new(
                         payload,
