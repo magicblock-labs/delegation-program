@@ -60,7 +60,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
         target_len as u32,
     )
     .unwrap();
-    assert_eq!(instructions.len(), 3);
+    assert_eq!(instructions.len(), 2);
     instructions.push(finalize_instruction(
         &context,
         1,
@@ -159,6 +159,50 @@ async fn test_commit_finalize_from_buffer_rejects_invalid_finalized_hash() {
         }),
     )
     .await;
+
+    assert!(submit_instructions(
+        &context,
+        vec![finalize_instruction(
+            &context,
+            1,
+            CommitPayloadKind::FullData,
+        )],
+    )
+    .await
+    .is_err());
+
+    let state_account = context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        DelegationState::decode(&state_account.data)
+            .unwrap()
+            .last_commit_seq(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn test_commit_finalize_from_buffer_rejects_incomplete_upload() {
+    let context = setup_test(b"initial data", None).await;
+    let payload = b"incomplete buffered state";
+    let instruction = write_state_buffer(
+        context.payer.pubkey(),
+        context.current_validator.pubkey(),
+        context.delegated_account,
+        WriteStateBufferArgs {
+            commit_seq: 1,
+            total_len: payload.len() as u32,
+            offset: 0,
+            chunk: payload[..8].to_vec(),
+        },
+    );
+    submit_instructions(&context, vec![instruction])
+        .await
+        .unwrap();
 
     assert!(submit_instructions(
         &context,

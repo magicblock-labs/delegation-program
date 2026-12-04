@@ -82,6 +82,12 @@ pub fn fast_process_instruction(
         //    return Some(Ok(()));
         //}
         return Some(processor::process_commit_finalize(accounts, v2_data));
+    } else if tag == dpi::DlpV2Instruction::CommitFinalizeFromBuffer as u8 {
+        return Some(processor::process_commit_finalize_from_buffer(
+            accounts, v2_data,
+        ));
+    } else if tag == dpi::DlpV2Instruction::WriteStateBuffer as u8 {
+        return Some(processor::process_write_state_buffer(accounts, v2_data));
     } else if let Ok(ix) = dpi::DlpV2Instruction::try_from(tag) {
         return Some(processor::process_instruction(accounts, v2_data, ix));
     }

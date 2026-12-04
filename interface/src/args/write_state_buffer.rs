@@ -10,6 +10,6 @@ pub struct WriteStateBufferArgs {
     /// Must equal bytes already written, unless retrying an exact old chunk.
     pub offset: u32,
 
-    #[flexible = 4]
+    #[remainder]
     pub chunk: Vec<u8>,
 }

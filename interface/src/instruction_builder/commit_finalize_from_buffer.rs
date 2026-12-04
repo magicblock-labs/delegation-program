@@ -85,9 +85,10 @@ pub fn prepare_commit_finalize_instructions(
     current_data_len: usize,
     target_data_len: u32,
 ) -> Result<Vec<Instruction>, DataLayoutError> {
-    let growth = (target_data_len as usize).saturating_sub(current_data_len);
-    let step_count =
-        growth.div_ceil(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE);
+    let step_count = prepare_commit_finalize_step_count(
+        current_data_len,
+        target_data_len as usize,
+    );
     let mut instructions = Vec::with_capacity(step_count);
 
     for _ in 0..step_count {
@@ -103,4 +104,17 @@ pub fn prepare_commit_finalize_instructions(
     }
 
     Ok(instructions)
+}
+
+/// Returns the growth instructions needed before finalization.
+///
+/// The final instruction can perform one runtime-permitted growth step itself.
+pub fn prepare_commit_finalize_step_count(
+    current_data_len: usize,
+    target_data_len: usize,
+) -> usize {
+    target_data_len
+        .saturating_sub(current_data_len)
+        .saturating_sub(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
+        .div_ceil(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
 }
