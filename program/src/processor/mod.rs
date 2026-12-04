@@ -67,8 +67,8 @@ pub fn process_instruction(
         DlpV2Instruction::CommitFinalizeFromBuffer => {
             process_commit_finalize_from_buffer(accounts, data)
         }
-        DlpV2Instruction::PrepareCommitFinalize => {
-            process_prepare_commit_finalize(accounts, data)
+        DlpV2Instruction::ResizeDelegatedAccount => {
+            process_resize_delegated_account(accounts, data)
         }
         DlpV2Instruction::Undelegate => process_undelegate(accounts, data),
         DlpV2Instruction::CloseStateBuffer => {

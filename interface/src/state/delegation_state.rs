@@ -43,9 +43,9 @@ pub struct DelegationState {
     /// Current minimum rent for the delegated account's data length.
     ///
     /// For example, if the required rent grows from 10 to 15 lamports,
-    /// PrepareCommitFinalize moves 5 lamports from the SurplusVault and changes
+    /// ResizeDelegatedAccount moves 5 lamports from the SurplusVault and changes
     /// this field from 10 to 15. If the account later shrinks and needs only 8
-    /// lamports, PrepareCommitFinalize returns 7 lamports to the SurplusVault
+    /// lamports, ResizeDelegatedAccount returns 7 lamports to the SurplusVault
     /// and changes this field from 15 to 8.
     ///
     /// Although this value can be computed from the data length, it is cached so

@@ -10,7 +10,7 @@ use crate::processor::internal::{
 /// Commit and apply one finalized StateBuffer for a Direct cluster.
 ///
 /// The delegated account must already have the committed data length. Keeping
-/// resizing and rent movement in `PrepareCommitFinalize` allows this path to
+/// resizing and rent movement in `ResizeDelegatedAccount` allows this path to
 /// leave every cluster-wide account read-only, so different delegated accounts
 /// in the same cluster can finalize in parallel.
 ///

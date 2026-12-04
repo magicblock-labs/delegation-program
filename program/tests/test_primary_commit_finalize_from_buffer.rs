@@ -4,7 +4,7 @@ use dpi::{
     diff::compute_diff,
     instruction_builder::{
         close_state_buffer, commit_finalize_from_buffer,
-        prepare_commit_finalize, prepare_commit_finalize_instructions,
+        resize_delegated_account, resize_delegated_account_instructions,
         write_state_buffer,
     },
     pda::{
@@ -55,7 +55,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
 
     upload_payload(&context, 1, &payload).await;
 
-    let mut instructions = prepare_commit_finalize_instructions(
+    let mut instructions = resize_delegated_account_instructions(
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
@@ -134,7 +134,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
 }
 
 #[tokio::test]
-async fn test_prepare_commit_finalize_synchronizes_each_growth_step() {
+async fn test_resize_delegated_account_synchronizes_each_growth_step() {
     let initial_data = b"initial data";
     let context = setup_test(initial_data).await;
     let growth_step = pinocchio::account::MAX_PERMITTED_DATA_INCREASE;
@@ -158,11 +158,11 @@ async fn test_prepare_commit_finalize_synchronizes_each_growth_step() {
                     &context.current_validator.pubkey(),
                     index as u64 + 1,
                 ),
-                prepare_commit_finalize(
+                resize_delegated_account(
                     context.current_validator.pubkey(),
                     context.delegation_cluster,
                     context.delegated_account,
-                    dpi::PrepareCommitFinalizeArgs {
+                    dpi::ResizeDelegatedAccountArgs {
                         commit_seq: 1,
                         target_data_len: target_len as u32,
                     },
@@ -195,7 +195,7 @@ async fn test_prepare_commit_finalize_synchronizes_each_growth_step() {
 }
 
 #[tokio::test]
-async fn test_prepare_commit_finalize_shrinks_and_preserves_direct_top_up() {
+async fn test_resize_delegated_account_shrinks_and_preserves_direct_top_up() {
     let initial_data = vec![7; 128];
     let context = setup_test(&initial_data).await;
     let target_len = 16;
@@ -211,17 +211,17 @@ async fn test_prepare_commit_finalize_shrinks_and_preserves_direct_top_up() {
         &context.delegated_account,
         direct_top_up,
     );
-    let prepare = prepare_commit_finalize(
+    let resize = resize_delegated_account(
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
-        dpi::PrepareCommitFinalizeArgs {
+        dpi::ResizeDelegatedAccountArgs {
             commit_seq: 1,
             target_data_len: target_len as u32,
         },
     )
     .unwrap();
-    submit_instructions(&context, vec![top_up, prepare])
+    submit_instructions(&context, vec![top_up, resize])
         .await
         .unwrap();
 

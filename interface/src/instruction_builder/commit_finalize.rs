@@ -15,7 +15,7 @@ use crate::{
 /// The account must already have the committed data length. This steady-state
 /// path keeps cluster-wide accounts read-only or absent so commits for different
 /// delegated accounts in the same cluster can execute in parallel. Use
-/// `PrepareCommitFinalize` before this instruction when the size changes.
+/// `ResizeDelegatedAccount` before this instruction when the size changes.
 pub fn commit_finalize(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,

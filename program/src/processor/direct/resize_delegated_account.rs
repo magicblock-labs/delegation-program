@@ -1,7 +1,7 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::DELEGATION_STATE_SEED, DelegationCluster,
-    DelegationState, PrepareCommitFinalizeArgs, StateBuffer, SurplusVault,
+    DelegationState, ResizeDelegatedAccountArgs, StateBuffer, SurplusVault,
 };
 use pinocchio::{
     address::{address_eq, PDA_MARKER},
@@ -40,7 +40,7 @@ use crate::{
 /// 3: `[]`                 DelegationCluster PDA
 /// 4: `[writable]`         cluster SurplusVault PDA
 #[inline(never)]
-pub fn process_prepare_commit_finalize(
+pub fn process_resize_delegated_account(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
@@ -56,7 +56,7 @@ pub fn process_prepare_commit_finalize(
     require_owned_by!(delegated_account, &crate::fast::ID);
     require!(delegated_account.is_writable(), ProgramError::Immutable);
 
-    let args = PrepareCommitFinalizeArgs::decode(data)?;
+    let args = ResizeDelegatedAccountArgs::decode(data)?;
     require_le!(
         args.target_data_len() as usize,
         StateBuffer::MAX_ACCOUNT_DATA_LEN,

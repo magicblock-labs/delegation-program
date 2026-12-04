@@ -40,7 +40,7 @@ pub enum DlpV2Instruction {
     /// Applies a prepared StateBuffer through the parallel Direct-cluster hot path.
     CommitFinalizeFromBuffer = 114,
     /// Handles resize and rent changes outside the parallel commit hot path.
-    PrepareCommitFinalize = 115,
+    ResizeDelegatedAccount = 115,
     /// Returns a delegated account to its original owner.
     Undelegate = 116,
     /// Closes a state buffer and returns its rent to the stored payer.

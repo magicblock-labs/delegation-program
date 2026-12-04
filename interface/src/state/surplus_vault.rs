@@ -12,7 +12,7 @@ use wheels::fixed_offset_layout;
 /// A separate vault is not required for accounting correctness: the
 /// DelegationCluster account could hold the same pooled liquidity. The vault
 /// exists to maximize account-lock parallelism. `CommitFinalize*` reads the
-/// cluster but does not access the vault, while `PrepareCommitFinalize`,
+/// cluster but does not access the vault, while `ResizeDelegatedAccount`,
 /// `Delegate`, and `Undelegate` can mutate liquidity through the vault without
 /// taking a write lock on the cluster. Folding this balance into the cluster
 /// would prevent those instructions from executing alongside ordinary commits.
