@@ -1,3 +1,5 @@
+use solana_address::PDA_MARKER;
+
 use crate::compat::Pubkey;
 
 pub const DELEGATION_CLUSTER_SEED: &[u8] = b"delegation-cluster";
@@ -8,7 +10,6 @@ pub const VERIFIER_REGISTRY_SEED: &[u8] = b"verifier-registry";
 pub const STATE_BUFFER_SEED: &[u8] = b"state-buffer";
 pub const PENDING_COMMITMENT_SEED: &[u8] = b"pending-commitment";
 pub const CHALLENGE_SEED: &[u8] = b"challenge";
-pub const UNDELEGATE_BUFFER_SEED: &[u8] = b"undelegate-buffer";
 
 // TODO (snawaz): Precompute these addresses if PDA derivation becomes const-safe.
 
@@ -21,11 +22,34 @@ pub fn delegation_cluster_pda(cluster_id: &Pubkey) -> Pubkey {
 }
 
 pub fn delegation_state_pda(delegated_account: &Pubkey) -> Pubkey {
+    delegation_state_pda_with_bump(delegated_account).0
+}
+
+pub fn delegation_state_pda_with_bump(
+    delegated_account: &Pubkey,
+) -> (Pubkey, u8) {
     Pubkey::find_program_address(
         &[DELEGATION_STATE_SEED, delegated_account.as_ref()],
         &crate::id(),
     )
-    .0
+}
+
+/// Derives the DelegationState address from its canonical bump without a PDA
+/// search or curve check.
+pub fn delegation_state_pda_from_bump(
+    delegated_account: &Pubkey,
+    bump: u8,
+) -> Pubkey {
+    let bump = [bump];
+    solana_sha256_hasher::hashv(&[
+        DELEGATION_STATE_SEED,
+        delegated_account.as_ref(),
+        &bump,
+        crate::id().as_ref(),
+        PDA_MARKER,
+    ])
+    .to_bytes()
+    .into()
 }
 
 pub fn verifier_registry_pda(delegation_cluster: &Pubkey) -> Pubkey {
@@ -116,11 +140,4 @@ pub fn challenge_pda(
         &crate::id(),
     )
     .0
-}
-
-pub fn undelegate_buffer_pda(delegated_account: &Pubkey) -> (Pubkey, u8) {
-    Pubkey::find_program_address(
-        &[UNDELEGATE_BUFFER_SEED, delegated_account.as_ref()],
-        &crate::id(),
-    )
 }

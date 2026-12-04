@@ -23,7 +23,7 @@ use crate::{
         fast::utils::pda::create_pda_with_rent_exempt_lamports,
         utils::curve::is_on_curve_fast,
     },
-    requires::{require_uninitialized_account, StandardCtx},
+    requires::StandardCtx,
 };
 
 /// Delegate an account to one delegation cluster.
@@ -70,22 +70,14 @@ pub fn process_delegate(
         true
     );
 
-    let delegation_state_bump = [args.delegation_state_bump()];
-    dpi::require_pda!(
+    let delegation_state_bump = dpi::requires::require_uninitialized_pda(
         delegation_state,
-        &[
-            DELEGATION_STATE_SEED,
-            delegated_account.address().as_ref(),
-            &delegation_state_bump,
-        ],
+        &[DELEGATION_STATE_SEED, delegated_account.address().as_ref()],
         &crate::fast::ID,
-        true
-    );
-    require_uninitialized_account(
-        delegation_state,
         true,
         StandardCtx::new("delegation state"),
     )?;
+    let delegation_state_bump_seed = [delegation_state_bump];
 
     let delegation_cluster_data = delegation_cluster.try_borrow()?;
     let delegation_cluster_state =
@@ -112,29 +104,25 @@ pub fn process_delegate(
     );
     drop(delegation_cluster_data);
 
-    let seeds = args.seeds();
-    let encoded_seeds = seeds.as_bytes();
-    let final_state_len =
-        DelegationState::data_len_from_encoded_seeds_len(encoded_seeds.len())?;
     let delegated_account_lamports = delegated_account.lamports();
     let rent = Rent::get()?;
 
     create_pda_with_rent_exempt_lamports(
         delegation_state,
         &crate::fast::ID,
-        DelegationState::MIN_DATA_LEN,
-        rent.try_minimum_balance(final_state_len)?,
+        DelegationState::DATA_LEN,
+        rent.try_minimum_balance(DelegationState::DATA_LEN)?,
         &[Signer::from(&[
             Seed::from(DELEGATION_STATE_SEED),
             Seed::from(delegated_account.address().as_ref()),
-            Seed::from(&delegation_state_bump),
+            Seed::from(&delegation_state_bump_seed),
         ])],
         payer,
     )?;
 
     let mut state = DelegationState::decode_mut(delegation_state)?;
     *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
-    *state.bump_mut() = args.delegation_state_bump();
+    *state.bump_mut() = delegation_state_bump;
     *state.delegated_account_mut() = *delegated_account.address();
     *state.delegation_cluster_mut() = *delegation_cluster.address();
     *state.original_owner_mut() = *original_owner.address();
@@ -143,9 +131,6 @@ pub fn process_delegate(
     state.lamports_mut().set(delegated_account_lamports);
     state.last_commit_seq_mut().set(0);
     *state.undelegation_requester_mut() = UndelegationRequester::None.value();
-    *state.delegated_account_bump_mut() = args.delegated_account_bump();
-    *state.seed_count_mut() = seeds.len() as u8;
-    state.encoded_seeds_mut().extend_from_slice(encoded_seeds)?;
 
     if !delegate_buffer.is_data_empty() {
         require_eq!(

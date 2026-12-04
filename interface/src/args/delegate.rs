@@ -15,10 +15,6 @@ pub struct DelegateArgs {
     /// Set by the instruction builder.
     pub delegate_buffer_bump: u8,
 
-    /// Bump for the DLP-owned DelegationState PDA.
-    /// Set by the instruction builder.
-    pub delegation_state_bump: u8,
-
     /// Bump used with `seeds` to derive an off-curve delegated account.
     /// Must be zero for an on-curve delegated account.
     pub delegated_account_bump: u8,
@@ -33,7 +29,6 @@ impl DelegateArgs {
     pub fn new(delegated_account_bump: u8, seeds: Vec<DelegationSeed>) -> Self {
         Self {
             delegate_buffer_bump: 0,
-            delegation_state_bump: 0,
             delegated_account_bump,
             seeds,
         }

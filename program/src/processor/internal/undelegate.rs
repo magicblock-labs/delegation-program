@@ -1,5 +1,7 @@
 use delegation_program_interface as dpi;
-use dpi::{consts::EXTERNAL_UNDELEGATE_DISCRIMINATOR, UNDELEGATE_BUFFER_SEED};
+use dpi::{
+    consts::RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR, DELEGATION_STATE_SEED,
+};
 use pinocchio::{
     cpi::{invoke_signed, Seed, Signer},
     error::ProgramError,
@@ -7,22 +9,15 @@ use pinocchio::{
     AccountView, ProgramResult,
 };
 
-use crate::{
-    legacy::processor::fast::utils::pda::{
-        close_pda, create_pda, AccountSpace,
-    },
-    require_eq_keys,
-};
+#[cfg(feature = "log-cost")]
+use crate::cu;
+use crate::require_eq_keys;
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn return_account_to_owner(
-    payer: &AccountView,
     delegated_account: &AccountView,
     owner_program: &AccountView,
-    undelegate_buffer: &AccountView,
-    system_program: &AccountView,
-    undelegate_buffer_bump: u8,
-    callback_data: &[u8],
+    delegation_state: &AccountView,
+    delegation_state_bump: u8,
 ) -> ProgramResult {
     let account_lamports = delegated_account.lamports();
 
@@ -33,34 +28,44 @@ pub(crate) fn return_account_to_owner(
         return Ok(());
     }
 
-    let bump = [undelegate_buffer_bump];
+    let bump = [delegation_state_bump];
     let signer_seeds = [
-        Seed::from(UNDELEGATE_BUFFER_SEED),
+        Seed::from(DELEGATION_STATE_SEED),
         Seed::from(delegated_account.address().as_ref()),
         Seed::from(&bump),
     ];
     let signers = [Signer::from(&signer_seeds)];
 
-    create_pda(
-        undelegate_buffer,
-        &crate::fast::ID,
-        AccountSpace::CurrentRent(delegated_account.data_len()),
-        &signers,
-        payer,
-    )?;
+    #[cfg(feature = "log-cost")]
+    let mut benchmark = cu::BenchmarkComputeUnit::start("buffer_and_assign");
 
-    undelegate_buffer
-        .try_borrow_mut()?
-        .copy_from_slice(delegated_account.try_borrow()?.as_ref());
-    delegated_account.try_borrow_mut()?.fill(0);
+    // DelegationState is no longer needed after validation, so reuse its PDA
+    // as the temporary copy of the delegated account data.
+    delegation_state.resize(delegated_account.data_len())?;
+    // SAFETY: The authenticated state PDA is distinct from the delegated
+    // account, and no earlier state-data reference remains alive.
     unsafe {
+        delegation_state
+            .borrow_unchecked_mut()
+            .copy_from_slice(delegated_account.borrow_unchecked());
+        delegated_account.borrow_unchecked_mut().fill(0);
         delegated_account.assign(owner_program.address());
     }
+
+    #[cfg(feature = "log-cost")]
+    benchmark.restart("invoke_signed");
+
+    let mut callback_data =
+        [0; RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len() + 1];
+    callback_data[..RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len()]
+        .copy_from_slice(&RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR);
+    callback_data[RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len()] =
+        delegation_state_bump;
 
     invoke_signed(
         &InstructionView {
             program_id: owner_program.address(),
-            data: callback_data,
+            data: &callback_data,
             accounts: &[
                 InstructionAccount::new(
                     delegated_account.address(),
@@ -68,19 +73,21 @@ pub(crate) fn return_account_to_owner(
                     false,
                 ),
                 InstructionAccount::new(
-                    undelegate_buffer.address(),
-                    true,
+                    delegation_state.address(),
+                    false,
                     true,
                 ),
-                InstructionAccount::new(payer.address(), true, true),
-                InstructionAccount::new(system_program.address(), false, false),
             ],
         },
-        &[delegated_account, undelegate_buffer, payer, system_program],
+        &[delegated_account, delegation_state],
         &signers,
     )?;
 
+    #[cfg(feature = "log-cost")]
+    drop(benchmark);
+
     require_eq_keys!(
+        @no_key_logs;
         unsafe { delegated_account.owner() },
         owner_program.address(),
         ProgramError::InvalidAccountOwner
@@ -90,42 +97,14 @@ pub(crate) fn return_account_to_owner(
             dpi::error::DlpError::InvalidValidatorBalanceAfterCPI.into()
         );
     }
-    if delegated_account.try_borrow()?.as_ref()
-        != undelegate_buffer.try_borrow()?.as_ref()
-    {
+    // SAFETY: The authenticated state PDA is distinct from the delegated
+    // account, and only immutable slices are held for this comparison.
+    if unsafe {
+        delegated_account.borrow_unchecked()
+            != delegation_state.borrow_unchecked()
+    } {
         return Err(dpi::error::DlpError::InvalidAccountDataAfterCPI.into());
     }
 
-    close_pda(undelegate_buffer, payer)
-}
-
-pub(crate) fn owner_callback_data(
-    state: &dpi::DelegationStateView<'_>,
-) -> Result<Vec<u8>, ProgramError> {
-    let seeds = state
-        .seeds()
-        .map_err(|_| ProgramError::InvalidAccountData)?;
-    let capacity = EXTERNAL_UNDELEGATE_DISCRIMINATOR
-        .len()
-        .checked_add(4)
-        .and_then(|len| len.checked_add(state.encoded_seeds().len()))
-        .and_then(|len| len.checked_add(seeds.len().saturating_mul(3)))
-        .ok_or(dpi::error::DlpError::Overflow)?;
-    let mut data = Vec::with_capacity(capacity);
-    data.extend_from_slice(&EXTERNAL_UNDELEGATE_DISCRIMINATOR);
-    data.extend_from_slice(
-        &u32::try_from(seeds.len())
-            .map_err(|_| dpi::error::DlpError::Overflow)?
-            .to_le_bytes(),
-    );
-    for seed in seeds.iter() {
-        data.extend_from_slice(
-            &u32::try_from(seed.value().len())
-                .map_err(|_| dpi::error::DlpError::Overflow)?
-                .to_le_bytes(),
-        );
-        data.extend_from_slice(seed.value());
-    }
-
-    Ok(data)
+    Ok(())
 }

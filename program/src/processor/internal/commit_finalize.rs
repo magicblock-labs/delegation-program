@@ -110,7 +110,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
 
     require_ge!(
         state_data.len(),
-        DelegationState::MIN_DATA_LEN,
+        DelegationState::DATA_LEN,
         ProgramError::InvalidAccountData
     );
 

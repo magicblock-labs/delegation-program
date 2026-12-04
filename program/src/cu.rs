@@ -1,3 +1,4 @@
+#[cfg(any(target_os = "solana", target_arch = "bpf"))]
 use pinocchio::syscalls::sol_remaining_compute_units;
 use pinocchio_log::log;
 
@@ -16,12 +17,23 @@ impl BenchmarkComputeUnit {
     }
 
     fn remaining_cu() -> u64 {
-        unsafe { sol_remaining_compute_units() }
+        #[cfg(any(target_os = "solana", target_arch = "bpf"))]
+        {
+            unsafe { sol_remaining_compute_units() }
+        }
+        #[cfg(not(any(target_os = "solana", target_arch = "bpf")))]
+        {
+            0
+        }
     }
-}
 
-impl Drop for BenchmarkComputeUnit {
-    fn drop(&mut self) {
+    pub fn restart(&mut self, name: &'static str) {
+        self.elapsed();
+        self.name = name;
+        self.remaining_at_start = Self::remaining_cu();
+    }
+
+    fn elapsed(&mut self) {
         let consumed = self.remaining_at_start - Self::remaining_cu();
         log!(
             "BENCHMARK END: [{}] consumed {} of {} compute units.",
@@ -29,6 +41,12 @@ impl Drop for BenchmarkComputeUnit {
             consumed,
             self.remaining_at_start
         )
+    }
+}
+
+impl Drop for BenchmarkComputeUnit {
+    fn drop(&mut self) {
+        self.elapsed();
     }
 }
 

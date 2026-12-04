@@ -1,171 +1,160 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    error::DlpError,
-    pda::{
-        DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED, UNDELEGATE_BUFFER_SEED,
-    },
-    DelegationCluster, DelegationState, UndelegateArgs, UndelegationRequester,
+    error::DlpError, pda::DELEGATION_STATE_SEED, DelegationCluster,
+    DelegationState, UndelegationRequester,
 };
 use pinocchio::{
-    address::address_eq, error::ProgramError, AccountView, ProgramResult,
+    address::{Address, PDA_MARKER},
+    error::ProgramError,
+    AccountView, ProgramResult,
 };
 use wheels::{
-    layout::Decodable, require, require_eq, require_eq_keys, require_ge,
-    require_n_accounts, require_owned_by, require_signer,
+    require, require_eq_keys, require_ge, require_n_accounts, require_owned_by,
+    require_signer,
 };
 
 use crate::{
     legacy::processor::fast::utils::pda::close_pda,
-    processor::internal::{owner_callback_data, return_account_to_owner},
-    requires::{require_uninitialized_account, StandardCtx},
+    processor::internal::return_account_to_owner,
 };
 
 /// Return a delegated account to its original owner.
 ///
 /// Accounts:
-/// 0: `[signer, writable]` current cluster validator and buffer rent payer
+/// 0: `[signer, writable]` current cluster validator
 /// 1: `[writable]`         delegated account
 /// 2: `[]`                 original owner program
-/// 3: `[writable]`         temporary undelegation buffer PDA
-/// 4: `[writable]`         DelegationState PDA
-/// 5: `[]`                 DelegationCluster PDA
-/// 6: `[writable]`         DelegationState rent payer
-/// 7: `[]`                 system program, forwarded to the owner callback
+/// 3: `[writable]`         DelegationState PDA and temporary data buffer
+/// 4: `[]`                 DelegationCluster PDA
+/// 5: `[writable]`         DelegationState rent payer
 #[inline(never)]
 pub fn process_undelegate(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
-    let [current_validator, delegated_account, owner_program, undelegate_buffer, delegation_state, delegation_cluster, delegation_rent_payer, system_program] =
-        require_n_accounts!(accounts, 8);
+    let [current_validator, delegated_account, owner_program, delegation_state, delegation_cluster, delegation_rent_payer] =
+        require_n_accounts!(accounts, 6);
 
+    require!(data.is_empty(), ProgramError::InvalidInstructionData);
     require_signer!(current_validator);
     require!(current_validator.is_writable(), ProgramError::Immutable);
     require_owned_by!(delegated_account, &crate::fast::ID);
     require!(delegated_account.is_writable(), ProgramError::Immutable);
     require!(delegation_rent_payer.is_writable(), ProgramError::Immutable);
-    require_eq_keys!(
-        system_program.address(),
-        &pinocchio_system::ID,
-        ProgramError::IncorrectProgramId
-    );
-
-    let args = UndelegateArgs::decode(data)?;
     require!(
         delegated_account.data_len()
             <= pinocchio::account::MAX_PERMITTED_DATA_INCREASE,
         DlpError::AccountDataTooLargeForUndelegation
     );
 
-    let state_data = delegation_state.try_borrow()?;
-    let state = DelegationState::decode(state_data.as_ref())?;
-    let state_bump = [state.bump()];
-    dpi::require_initialized_pda!(
-        delegation_state,
-        &[
-            DELEGATION_STATE_SEED,
-            delegated_account.address().as_ref(),
-            &state_bump,
-        ],
-        &crate::fast::ID,
-        true
-    );
-    require_eq!(
-        &state.discriminator(),
-        &DelegationState::DISCRIMINATOR,
-        ProgramError::InvalidAccountData
-    );
-    require_eq_keys!(
-        state.delegated_account(),
-        delegated_account.address(),
-        DlpError::InvalidDelegatedAccount
-    );
-    require_eq_keys!(
-        state.delegation_cluster(),
-        delegation_cluster.address(),
-        ProgramError::InvalidAccountData
-    );
-    require_eq_keys!(
-        state.original_owner(),
-        owner_program.address(),
-        ProgramError::InvalidAccountOwner
-    );
-    require_eq_keys!(
-        state.rent_payer(),
-        delegation_rent_payer.address(),
-        DlpError::InvalidReimbursementAddressForDelegationRent
-    );
-    require_ge!(
-        delegated_account.lamports(),
-        state.lamports(),
-        DlpError::InvalidDelegatedState
-    );
-    match state.undelegation_requester() {
-        value if value == UndelegationRequester::Validator.value() => {}
-        value if value == UndelegationRequester::None.value() => {
-            return Err(DlpError::NotUndelegatable.into());
+    let state_bump = {
+        // SAFETY: No account-data reference is alive yet. The canonical state
+        // address authenticated below makes it distinct from the delegated
+        // account, and its stored cluster binding makes it distinct from the
+        // cluster read later.
+        let state_data = unsafe { delegation_state.borrow_unchecked() };
+        require_ge!(
+            state_data.len(),
+            DelegationState::DATA_LEN,
+            ProgramError::InvalidAccountData
+        );
+        // SAFETY: The length check covers the fixed prefix containing the bump.
+        // Read it before trusting the unchecked view authenticated below.
+        let state_bump =
+            unsafe { *state_data.get_unchecked(DelegationState::OFFSET_BUMP) };
+        {
+            let state_bump_seed = [state_bump];
+            let expected_state_address = solana_sha256_hasher::hashv(&[
+                DELEGATION_STATE_SEED,
+                delegated_account.address().as_ref(),
+                &state_bump_seed,
+                crate::fast::ID.as_ref(),
+                PDA_MARKER,
+            ])
+            .to_bytes();
+            // SAFETY: Address is transparent over [u8; 32].
+            let expected_state_address =
+                unsafe { &*expected_state_address.as_ptr().cast::<Address>() };
+            require_eq_keys!(
+                @no_key_logs;
+                delegation_state.address(),
+                expected_state_address,
+                ProgramError::InvalidSeeds
+            );
         }
-        value if value == UndelegationRequester::OwnerProgram.value() => {
-            return Err(DlpError::OwnerRequestedUndelegation.into());
+        require_owned_by!(delegation_state, &crate::fast::ID);
+        require!(delegation_state.is_writable(), ProgramError::Immutable);
+        // SAFETY: The authenticated PDA's fixed namespace proves the account
+        // type and delegated-account binding. Delegate initializes the complete
+        // fixed layout, and later instructions preserve it.
+        let state = unsafe { DelegationState::decode_unchecked(state_data) };
+        require_eq_keys!(
+            @no_key_logs;
+            state.delegation_cluster(),
+            delegation_cluster.address(),
+            ProgramError::InvalidAccountData
+        );
+        require_eq_keys!(
+            @no_key_logs;
+            state.original_owner(),
+            owner_program.address(),
+            ProgramError::InvalidAccountOwner
+        );
+        require_eq_keys!(
+            @no_key_logs;
+            state.rent_payer(),
+            delegation_rent_payer.address(),
+            DlpError::InvalidReimbursementAddressForDelegationRent
+        );
+        require_ge!(
+            delegated_account.lamports(),
+            state.lamports(),
+            DlpError::InvalidDelegatedState
+        );
+        match state.undelegation_requester() {
+            value if value == UndelegationRequester::Validator.value() => {}
+            value if value == UndelegationRequester::None.value() => {
+                return Err(DlpError::NotUndelegatable.into());
+            }
+            value if value == UndelegationRequester::OwnerProgram.value() => {
+                return Err(DlpError::OwnerRequestedUndelegation.into());
+            }
+            _ => return Err(ProgramError::InvalidAccountData),
         }
-        _ => return Err(ProgramError::InvalidAccountData),
-    }
-    let callback_data = owner_callback_data(&state)?;
-    drop(state_data);
 
-    let cluster_data = delegation_cluster.try_borrow()?;
-    let cluster = DelegationCluster::decode(cluster_data.as_ref())?;
-    let cluster_bump = [cluster.bump()];
-    dpi::require_initialized_pda!(
-        delegation_cluster,
-        &[
-            DELEGATION_CLUSTER_SEED,
-            cluster.cluster_id().as_ref(),
-            &cluster_bump,
-        ],
-        &crate::fast::ID,
-        false
-    );
-    require_eq!(
-        &cluster.discriminator(),
-        &DelegationCluster::DISCRIMINATOR,
-        ProgramError::InvalidAccountData
-    );
-    require_eq_keys!(
-        cluster.current_validator(),
-        current_validator.address(),
-        DlpError::InvalidAuthority
-    );
-    drop(cluster_data);
+        // SAFETY: The authenticated state binds a cluster distinct from
+        // itself, and only immutable cluster data is accessed in this scope.
+        let cluster_data = unsafe { delegation_cluster.borrow_unchecked() };
+        require_ge!(
+            cluster_data.len(),
+            DelegationCluster::MIN_DATA_LEN,
+            ProgramError::InvalidAccountData
+        );
+        // SAFETY: The canonical DelegationState binds the exact cluster that
+        // Delegate fully validated, clusters are not closeable, and the fixed
+        // prefix is complete. This is independent of Direct or fraud-proofs
+        // settlement.
+        let cluster =
+            unsafe { DelegationCluster::decode_unchecked(cluster_data) };
+        require_eq_keys!(
+            @no_key_logs;
+            cluster.current_validator(),
+            current_validator.address(),
+            DlpError::InvalidAuthority
+        );
 
-    let undelegate_buffer_bump = [args.undelegate_buffer_bump()];
-    dpi::require_pda!(
-        undelegate_buffer,
-        &[
-            UNDELEGATE_BUFFER_SEED,
-            delegated_account.address().as_ref(),
-            &undelegate_buffer_bump,
-        ],
-        &crate::fast::ID,
-        true
-    );
-    require_uninitialized_account(
-        undelegate_buffer,
-        true,
-        StandardCtx::new("undelegation buffer"),
-    )?;
+        state_bump
+    };
+
     if !delegated_account.is_data_empty() {
         require!(owner_program.executable(), ProgramError::InvalidAccountData);
     }
 
     return_account_to_owner(
-        current_validator,
         delegated_account,
         owner_program,
-        undelegate_buffer,
-        system_program,
-        args.undelegate_buffer_bump(),
-        &callback_data,
+        delegation_state,
+        state_bump,
     )?;
     close_pda(delegation_state, delegation_rent_payer)
 }

@@ -8,7 +8,7 @@ use wheels::{layout::Encodable, DataLayoutError};
 use crate::{
     compat::{Compatize, Modernize},
     legacy::pda::DELEGATE_BUFFER_TAG,
-    pda::{delegation_state_pda, DELEGATION_STATE_SEED},
+    pda::delegation_state_pda,
     DelegateArgs, DlpV2Instruction,
 };
 
@@ -24,12 +24,8 @@ pub fn delegate(
         &[DELEGATE_BUFFER_TAG, delegated_account.as_ref()],
         &original_owner,
     );
-    let (_, delegation_state_bump) = Pubkey::find_program_address(
-        &[DELEGATION_STATE_SEED, delegated_account.as_ref()],
-        &crate::id().modernize(),
-    );
+    let delegation_state = delegation_state_pda(&delegated_account.compatize());
     args.delegate_buffer_bump = delegate_buffer_bump;
-    args.delegation_state_bump = delegation_state_bump;
     let data = [DlpV2Instruction::Delegate.to_vec(), args.encode()?].concat();
 
     Ok(Instruction {
@@ -39,11 +35,7 @@ pub fn delegate(
             AccountMeta::new(delegated_account, true),
             AccountMeta::new_readonly(original_owner, false),
             AccountMeta::new(delegate_buffer, false),
-            AccountMeta::new(
-                delegation_state_pda(&delegated_account.compatize())
-                    .modernize(),
-                false,
-            ),
+            AccountMeta::new(delegation_state.modernize(), false),
             AccountMeta::new_readonly(delegation_cluster, false),
             AccountMeta::new_readonly(system_program::id(), false),
         ],
