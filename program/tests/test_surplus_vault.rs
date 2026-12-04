@@ -87,12 +87,43 @@ async fn test_out_of_order_commits_release_pooled_surplus_once() {
         validator_lamports
     );
 
-    assert_custom_error(
-        submit_commit(&context, context.accounts[1], 1, false)
-            .await
-            .unwrap_err(),
-        dpi::error::DlpError::NonceOutOfOrder,
-    );
+    {
+        let stale_commit = commit_finalize(
+            context.validator.pubkey(),
+            context.delegation_cluster,
+            context.accounts[1],
+            CommitFinalizeArgs {
+                commit_seq: 1,
+                allow_undelegation: false,
+                payload_kind: CommitPayloadKind::FullData.value(),
+                payload: vec![],
+            },
+        )
+        .unwrap();
+        // Keep the stale commit unchanged and at index zero. This transfer
+        // makes the transaction signature unique and never executes because
+        // the stale commit fails first.
+        let marker = solana_system_interface::instruction::transfer(
+            &context.payer.pubkey(),
+            &context.validator.pubkey(),
+            1,
+        );
+        let transaction = Transaction::new_signed_with_payer(
+            &[stale_commit, marker],
+            Some(&context.payer.pubkey()),
+            &[&context.payer, &context.validator],
+            context.banks.get_latest_blockhash().await.unwrap(),
+        );
+
+        assert_custom_error(
+            context
+                .banks
+                .process_transaction(transaction)
+                .await
+                .unwrap_err(),
+            dpi::error::DlpError::NonceOutOfOrder,
+        );
+    }
 
     submit_undelegate(
         &context,
