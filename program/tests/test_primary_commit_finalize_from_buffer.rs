@@ -3,7 +3,7 @@ use delegation_program_interface as dpi;
 use dpi::{
     diff::compute_diff,
     instruction_builder::{
-        close_state_buffer, commit_finalize_from_buffer,
+        close_state_buffer, commit_finalize, commit_finalize_from_buffer,
         resize_delegated_account, resize_delegated_account_instructions,
         write_state_buffer,
     },
@@ -11,19 +11,19 @@ use dpi::{
         delegation_cluster_pda, delegation_state_pda, state_buffer_pda,
         surplus_vault_pda, SURPLUS_VAULT_SEED,
     },
-    CommitFinalizeFromBufferArgs, CommitPayloadKind, DelegationCluster,
-    DelegationState, StateBuffer, SurplusVault, UndelegationRequester,
-    WriteStateBufferArgs,
+    CommitFinalizeArgs, CommitFinalizeFromBufferArgs, CommitPayloadKind,
+    DelegationCluster, DelegationState, StateBuffer, SurplusVault,
+    UndelegationRequester, WriteStateBufferArgs,
 };
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,
 };
-use solana_program_test::{BanksClient, ProgramTest};
+use solana_program_test::{BanksClient, BanksClientError, ProgramTest};
 use solana_sdk::{
     account::Account,
-    instruction::Instruction,
+    instruction::{Instruction, InstructionError},
     signature::{Keypair, Signer},
-    transaction::Transaction,
+    transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
 use wheels::layout::{Decodable, Encodable};
@@ -246,6 +246,88 @@ async fn test_resize_delegated_account_shrinks_and_preserves_direct_top_up() {
     assert_eq!(
         context.banks.get_balance(surplus_vault).await.unwrap(),
         initial_vault_lamports + initial_rent - target_rent
+    );
+}
+
+#[tokio::test]
+async fn test_resize_delegated_account_rejects_after_undelegation_commit() {
+    let initial_data = vec![7; 128];
+    let context = setup_test(&initial_data).await;
+    let surplus_vault = surplus_vault_pda(&context.delegation_cluster);
+    let initial_rent = Rent::default().minimum_balance(initial_data.len());
+    let initial_vault_lamports =
+        context.banks.get_balance(surplus_vault).await.unwrap();
+
+    submit_instructions(
+        &context,
+        vec![commit_finalize(
+            context.current_validator.pubkey(),
+            context.delegation_cluster,
+            context.delegated_account,
+            CommitFinalizeArgs {
+                commit_seq: 1,
+                allow_undelegation: true,
+                payload_kind: CommitPayloadKind::FullData.value(),
+                payload: initial_data.clone(),
+            },
+        )
+        .unwrap()],
+    )
+    .await
+    .unwrap();
+
+    let result = submit_instructions(
+        &context,
+        vec![resize_delegated_account(
+            context.current_validator.pubkey(),
+            context.delegation_cluster,
+            context.delegated_account,
+            dpi::ResizeDelegatedAccountArgs {
+                commit_seq: 2,
+                target_data_len: 16,
+            },
+        )
+        .unwrap()],
+    )
+    .await;
+    assert!(
+        matches!(
+            &result,
+            Err(BanksClientError::TransactionError(
+                TransactionError::InstructionError(
+                    0,
+                    InstructionError::Custom(code)
+                )
+            )) if *code == dpi::error::DlpError::AlreadyUndelegated as u32
+        ),
+        "unexpected result: {result:?}"
+    );
+
+    let delegated_account = context
+        .banks
+        .get_account(context.delegated_account)
+        .await
+        .unwrap()
+        .unwrap();
+    let state_account = context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .unwrap();
+    let state = DelegationState::decode(&state_account.data).unwrap();
+
+    assert_eq!(delegated_account.data, initial_data);
+    assert_eq!(delegated_account.lamports, initial_rent);
+    assert_eq!(state.last_commit_seq(), 1);
+    assert_eq!(state.rent_reserve_lamports(), initial_rent);
+    assert_eq!(
+        state.undelegation_requester(),
+        UndelegationRequester::Validator.value()
+    );
+    assert_eq!(
+        context.banks.get_balance(surplus_vault).await.unwrap(),
+        initial_vault_lamports
     );
 }
 

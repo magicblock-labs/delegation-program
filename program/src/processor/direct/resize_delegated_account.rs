@@ -2,6 +2,7 @@ use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::DELEGATION_STATE_SEED, DelegationCluster,
     DelegationState, ResizeDelegatedAccountArgs, StateBuffer, SurplusVault,
+    UndelegationRequester,
 };
 use pinocchio::{
     address::{address_eq, PDA_MARKER},
@@ -11,7 +12,7 @@ use pinocchio::{
 };
 use wheels::{
     layout::Decodable, require, require_ge, require_le, require_n_accounts,
-    require_owned_by, require_signer,
+    require_ne, require_owned_by, require_signer,
 };
 
 use crate::{
@@ -80,6 +81,15 @@ pub fn process_resize_delegated_account(
         false
     );
     validate_commit_state(delegation_cluster, &state, args.commit_seq())?;
+
+    // An owner request still needs the validator's final resize and commit. A
+    // validator request means that final commit already authorized the exit.
+    require_ne!(
+        state.undelegation_requester(),
+        UndelegationRequester::Validator.value(),
+        DlpError::AlreadyUndelegated
+    );
+
     let rent_reserve_lamports = state.rent_reserve_lamports();
     drop(state_data);
 
