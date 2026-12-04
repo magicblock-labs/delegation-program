@@ -202,6 +202,8 @@ pub fn process_delegate(
         *state.original_owner_mut() = *original_owner.address();
         *state.rent_payer_mut() = *payer.address();
         state.delegation_slot_mut().set(delegation_slot);
+        // Record the full balance before moving surplus into the pooled vault;
+        // the validator needs it to initialize the account on the ER.
         state
             .delegated_lamports_mut()
             .set(delegated_account_lamports);

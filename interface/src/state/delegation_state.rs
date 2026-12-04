@@ -28,10 +28,16 @@ pub struct DelegationState {
     /// Slot in which this delegation was created.
     pub delegation_slot: u64,
 
-    /// Delegated account balance when delegation completed.
+    /// Opening balance exposed to the ER for this delegation.
     ///
-    /// This historical value is initialized once by Delegate and is not
-    /// updated by later commits.
+    /// Delegate records this value before moving the account's surplus into
+    /// the cluster's pooled SurplusVault. After that transfer, the base account
+    /// retains only its rent reserve and the shared vault cannot identify each
+    /// account's contribution. The validator therefore reads this immutable
+    /// value to initialize or reconstruct the account on the ER.
+    ///
+    /// Later commits do not update it. Undelegate receives the final ER balance
+    /// separately as `settlement_lamports`.
     pub delegated_lamports: u64,
 
     /// Current minimum rent for the delegated account's data length.
