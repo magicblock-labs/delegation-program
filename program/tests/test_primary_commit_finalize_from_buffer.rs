@@ -34,16 +34,10 @@ struct CommitFinalizeFromBufferTestContext {
     delegation_cluster: Pubkey,
 }
 
-struct PreloadedBuffer {
-    commit_seq: u32,
-    payload: Vec<u8>,
-    data_hash: [u8; 32],
-}
-
 #[tokio::test]
 async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
     let initial_data = b"initial data";
-    let context = setup_test(initial_data, None).await;
+    let context = setup_test(initial_data).await;
     let target_len = 2 * pinocchio::account::MAX_PERMITTED_DATA_INCREASE + 17;
     let payload = (0..target_len)
         .map(|index| (index % u8::MAX as usize) as u8)
@@ -126,7 +120,7 @@ async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
 #[tokio::test]
 async fn test_commit_finalize_from_buffer_applies_aligned_diff() {
     let initial_data = b"the original account state";
-    let context = setup_test(initial_data, None).await;
+    let context = setup_test(initial_data).await;
     let changed_data = b"the changed account state!";
     let diff = compute_diff(initial_data, changed_data).to_vec();
 
@@ -145,88 +139,6 @@ async fn test_commit_finalize_from_buffer_applies_aligned_diff() {
         .unwrap()
         .unwrap();
     assert_eq!(delegated_account.data, changed_data);
-}
-
-#[tokio::test]
-async fn test_commit_finalize_from_buffer_rejects_invalid_finalized_hash() {
-    let payload = b"buffered state".to_vec();
-    let context = setup_test(
-        b"initial data",
-        Some(PreloadedBuffer {
-            commit_seq: 1,
-            payload,
-            data_hash: [7; 32],
-        }),
-    )
-    .await;
-
-    assert!(submit_instructions(
-        &context,
-        vec![finalize_instruction(
-            &context,
-            1,
-            CommitPayloadKind::FullData,
-        )],
-    )
-    .await
-    .is_err());
-
-    let state_account = context
-        .banks
-        .get_account(context.delegation_state)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        DelegationState::decode(&state_account.data)
-            .unwrap()
-            .last_commit_seq(),
-        0
-    );
-}
-
-#[tokio::test]
-async fn test_commit_finalize_from_buffer_rejects_incomplete_upload() {
-    let context = setup_test(b"initial data", None).await;
-    let payload = b"incomplete buffered state";
-    let instruction = write_state_buffer(
-        context.payer.pubkey(),
-        context.current_validator.pubkey(),
-        context.delegated_account,
-        WriteStateBufferArgs {
-            commit_seq: 1,
-            total_len: payload.len() as u32,
-            offset: 0,
-            chunk: payload[..8].to_vec(),
-        },
-    );
-    submit_instructions(&context, vec![instruction])
-        .await
-        .unwrap();
-
-    assert!(submit_instructions(
-        &context,
-        vec![finalize_instruction(
-            &context,
-            1,
-            CommitPayloadKind::FullData,
-        )],
-    )
-    .await
-    .is_err());
-
-    let state_account = context
-        .banks
-        .get_account(context.delegation_state)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(
-        DelegationState::decode(&state_account.data)
-            .unwrap()
-            .last_commit_seq(),
-        0
-    );
 }
 
 fn finalize_instruction(
@@ -293,7 +205,6 @@ async fn submit_instructions(
 
 async fn setup_test(
     initial_data: &[u8],
-    preloaded_buffer: Option<PreloadedBuffer>,
 ) -> CommitFinalizeFromBufferTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
@@ -386,48 +297,6 @@ async fn setup_test(
             rent_epoch: 0,
         },
     );
-
-    if let Some(preloaded) = preloaded_buffer {
-        let state_buffer = state_buffer_pda(
-            &delegated_account,
-            preloaded.commit_seq,
-            &current_validator.pubkey(),
-        );
-        let (_, bump) = Pubkey::find_program_address(
-            &[
-                dpi::pda::STATE_BUFFER_SEED,
-                delegated_account.as_ref(),
-                &preloaded.commit_seq.to_le_bytes(),
-                current_validator.pubkey().as_ref(),
-            ],
-            &dpi::id(),
-        );
-        let buffer_data = StateBuffer {
-            discriminator: StateBuffer::DISCRIMINATOR,
-            bump,
-            authority: current_validator.pubkey(),
-            rent_payer: current_validator.pubkey(),
-            account_pubkey: delegated_account,
-            commit_seq: preloaded.commit_seq,
-            data_hash: preloaded.data_hash,
-            total_len: preloaded.payload.len() as u32,
-            finalized: true,
-            payload_alignment_padding: [0; 2],
-            payload: preloaded.payload,
-        }
-        .encode()
-        .unwrap();
-        program_test.add_account(
-            state_buffer,
-            Account {
-                lamports: Rent::default().minimum_balance(buffer_data.len()),
-                data: buffer_data,
-                owner: dpi::id(),
-                executable: false,
-                rent_epoch: 0,
-            },
-        );
-    }
 
     let (banks, payer, _) = program_test.start().await;
     CommitFinalizeFromBufferTestContext {

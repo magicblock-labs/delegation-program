@@ -1,7 +1,7 @@
-use wheels::variable_offset_layout;
+use wheels::{fixed_offset_layout, variable_offset_layout};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[variable_offset_layout(buffer_offset = any)]
+#[fixed_offset_layout(buffer_offset = any)]
 pub struct CommitFinalizeFromBufferArgs {
     /// Next commit sequence number for this delegated account and its StateBuffer.
     pub commit_seq: u32,
