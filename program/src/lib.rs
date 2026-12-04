@@ -67,14 +67,11 @@ pub fn fast_process_instruction(
     accounts: &[pinocchio::AccountView],
     data: &[u8],
 ) -> Option<pinocchio::ProgramResult> {
-    // let Some((&tag, v2_data)) = data.split_first() else {
-    //     return Some(Err(
-    //         pinocchio::error::ProgramError::InvalidInstructionData,
-    //     ));
-    // };
-
-    let tag = unsafe { *data.get_unchecked(0) };
-    let v2_data = unsafe { data.get_unchecked(1..) };
+    let Some((&tag, v2_data)) = data.split_first() else {
+        return Some(Err(
+            pinocchio::error::ProgramError::InvalidInstructionData,
+        ));
+    };
 
     // return: 55 CU
 
