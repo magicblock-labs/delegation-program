@@ -45,15 +45,17 @@ pub fn process_commit_finalize_from_buffer(
 
     // CHECKPOINT: The assigned validator can submit arbitrary bytes through
     // ordinary CommitFinalize, so allowing it to choose bytes from another
-    // account grants no additional authority. The following costly
-    // StateBuffer checks are therefore deliberately omitted:
+    // account grants no additional authority. We retain the finalized-state
+    // check because it cheaply catches incomplete uploads made through
+    // WriteStateBuffer. The following costly StateBuffer checks are
+    // deliberately omitted:
     //
     // - PDA, owner, discriminator, and stored authority, account, and commit
     //   sequence bindings: deriving and decoding them only authenticates where
     //   validator-chosen bytes were staged;
     //
-    // - finalized state, payload length and capacity, and alignment padding:
-    //   these only catch mistakes made while staging validator-chosen bytes;
+    // - payload length and capacity, and alignment padding: these only catch
+    //   mistakes made while staging validator-chosen bytes;
     //
     // - data hash: comparing bytes with a hash stored in the same
     //   validator-chosen account does not authenticate an external commitment.
@@ -123,6 +125,12 @@ fn state_buffer_payload(data: &[u8]) -> Result<&[u8], ProgramError> {
     require!(
         data.len() >= StateBuffer::PAYLOAD_BYTES_OFFSET,
         ProgramError::InvalidAccountData
+    );
+
+    // SAFETY: The length check above covers the finalized byte.
+    require!(
+        unsafe { *data.get_unchecked(StateBuffer::OFFSET_FINALIZED) } == 1,
+        ProgramError::InvalidInstructionData
     );
 
     // SAFETY: The length check above covers the payload's starting offset.
