@@ -5,20 +5,15 @@ use dpi::{
     UndelegationRequester,
 };
 use pinocchio::{
-    address::PDA_MARKER,
-    error::ProgramError,
-    sysvars::{rent::Rent, Sysvar},
-    AccountView, Address, ProgramResult,
+    address::PDA_MARKER, error::ProgramError, AccountView, Address,
+    ProgramResult,
 };
-use pinocchio_system::instructions as system;
 use wheels::{
     layout::LayoutStorageMutUnchecked, require, require_eq, require_eq_keys,
     require_ge, require_signer,
 };
 
-use crate::{
-    apply_diff_in_place, legacy::processor::fast::utils::LamportsOperation,
-};
+use crate::apply_diff_in_place;
 
 pub(crate) trait CommitStateUpdate {
     fn data_len(&self) -> usize;
@@ -57,7 +52,6 @@ impl CommitStateUpdate for DiffUpdate<'_> {
 
 pub(crate) struct CommitFinalizeInput<Update> {
     pub(crate) commit_seq: u32,
-    pub(crate) lamports: u64,
     pub(crate) allow_undelegation: bool,
     pub(crate) state_update: Update,
 }
@@ -158,9 +152,10 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     };
 
     let (
-        previous_lamports,
+        rent_reserve_lamports,
         previous_undelegation_requester,
         next_undelegation_requester,
+        resize_args,
     ) = {
         let state = state.as_view();
         validate_commit_state(delegation_cluster, &state, input.commit_seq)?;
@@ -180,9 +175,12 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
             )?
         };
         (
-            state.lamports(),
+            state.rent_reserve_lamports(),
             previous_undelegation_requester,
             next_undelegation_requester,
+            state.resize_args().map(|args| {
+                (args.commit_seq(), args.target_data_len() as usize)
+            }),
         )
     };
 
@@ -199,34 +197,43 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
 
     require_ge!(
         delegated_account.lamports(),
-        previous_lamports,
+        rent_reserve_lamports,
         DlpError::InvalidDelegatedState
     );
 
-    let previous_data_len = delegated_account.data_len();
     let next_data_len = input.state_update.data_len();
-    if next_data_len != previous_data_len || input.lamports != previous_lamports
-    {
-        apply_account_changes(
-            current_validator,
-            delegated_account,
-            previous_lamports,
-            input.lamports,
-            previous_data_len,
+    if let Some((resize_commit_seq, resize_target_data_len)) = resize_args {
+        require_eq!(
+            input.commit_seq,
+            resize_commit_seq,
+            DlpError::NonceOutOfOrder
+        );
+        require_eq!(
             next_data_len,
-        )?;
+            resize_target_data_len,
+            DlpError::InvalidDelegatedState
+        );
     }
-
+    // CHECKPOINT: Parallel finalization across different delegated accounts is
+    // a core design goal. Do not move resizing, rent movement, or any other
+    // cluster-wide write into CommitFinalize*. ResizeDelegatedAccount owns those
+    // mutations so this hot path needs only account-local writes and a read-only
+    // DelegationCluster.
+    require_eq!(
+        next_data_len,
+        delegated_account.data_len(),
+        DlpError::InsufficientRent
+    );
     // SAFETY: The authenticated state PDA is derived from this delegated
     // account, making the two account positions distinct. No other reference
     // to the delegated account data is alive in this instruction.
     let account_data = unsafe { delegated_account.borrow_unchecked_mut() };
     input.state_update.apply(account_data)?;
 
-    if input.lamports != previous_lamports {
-        state.lamports_mut().set(input.lamports);
-    }
     state.last_commit_seq_mut().set(input.commit_seq);
+    if resize_args.is_some() {
+        state.resize_args_mut().set(None)?;
+    }
     if next_undelegation_requester != previous_undelegation_requester {
         *state.undelegation_requester_mut() = next_undelegation_requester;
     }
@@ -250,41 +257,6 @@ fn resolve_existing_undelegation_requester(
         }
         _ => Err(ProgramError::InvalidAccountData),
     }
-}
-
-#[cold]
-#[inline(never)]
-fn apply_account_changes(
-    current_validator: &AccountView,
-    delegated_account: &AccountView,
-    previous_lamports: u64,
-    commit_lamports: u64,
-    previous_data_len: usize,
-    next_data_len: usize,
-) -> ProgramResult {
-    if next_data_len != previous_data_len {
-        delegated_account.resize(next_data_len)?;
-    }
-    if commit_lamports != previous_lamports {
-        settle_lamports(
-            current_validator,
-            delegated_account,
-            previous_lamports,
-            commit_lamports,
-        )?;
-    }
-    // Delegate establishes rent exemption. Recheck only when this instruction
-    // can weaken it by increasing required rent or reducing the balance.
-    if next_data_len > previous_data_len || commit_lamports < previous_lamports
-    {
-        require_ge!(
-            delegated_account.lamports(),
-            Rent::get()?.try_minimum_balance(next_data_len)?,
-            DlpError::InsufficientRent
-        );
-    }
-
-    Ok(())
 }
 
 /// Validates the live policy read from a cluster already authenticated through
@@ -338,31 +310,4 @@ pub(crate) fn validate_commit_state(
     );
 
     Ok(())
-}
-
-#[inline(always)]
-fn settle_lamports(
-    current_validator: &AccountView,
-    delegated_account: &AccountView,
-    previous_lamports: u64,
-    commit_lamports: u64,
-) -> ProgramResult {
-    match commit_lamports.cmp(&previous_lamports) {
-        core::cmp::Ordering::Greater => system::Transfer {
-            from: current_validator,
-            to: delegated_account,
-            lamports: commit_lamports
-                .checked_sub(previous_lamports)
-                .ok_or(DlpError::Overflow)?,
-        }
-        .invoke(),
-        core::cmp::Ordering::Less => {
-            let delta = previous_lamports
-                .checked_sub(commit_lamports)
-                .ok_or(DlpError::Overflow)?;
-            delegated_account.lamports_decrement_by(delta)?;
-            current_validator.lamports_increment_by(delta)
-        }
-        core::cmp::Ordering::Equal => Ok(()),
-    }
 }

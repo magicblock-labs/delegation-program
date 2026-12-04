@@ -64,6 +64,7 @@ pub fn process_update_delegation_cluster(
         // instruction deliberately preserves the emergency-stop state.
         paused: current.paused(),
         protocol_fee_vault: *current.protocol_fee_vault(),
+        surplus_vault: *current.surplus_vault(),
         challenge_config: Some(ChallengeConfig {
             resolver: *challenge_config.resolver(),
             min_operator_bond: challenge_config.min_operator_bond(),

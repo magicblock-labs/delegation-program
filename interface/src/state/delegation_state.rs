@@ -1,6 +1,6 @@
 use wheels::fixed_offset_layout;
 
-use crate::compat::Pubkey;
+use crate::{compat::Pubkey, ResizeDelegatedAccountArgs};
 
 /// PDA: `["delegation-state", delegated_account]`.
 /// Created by `Delegate`; closed when the account is undelegated.
@@ -28,14 +28,43 @@ pub struct DelegationState {
     /// Slot in which this delegation was created.
     pub delegation_slot: u64,
 
-    /// Account lamports at delegation or after the latest finalization.
-    pub lamports: u64,
+    /// Opening balance exposed to the ER for this delegation.
+    ///
+    /// Delegate records this value before moving the account's surplus into
+    /// the cluster's pooled SurplusVault. After that transfer, the base account
+    /// retains only its rent reserve and the shared vault cannot identify each
+    /// account's contribution. The validator therefore reads this immutable
+    /// value to initialize or reconstruct the account on the ER.
+    ///
+    /// Later commits do not update it. Undelegate receives the final ER balance
+    /// separately as `settlement_lamports`.
+    pub delegated_lamports: u64,
+
+    /// Current minimum rent for the delegated account's data length.
+    ///
+    /// For example, if the required rent grows from 10 to 15 lamports,
+    /// ResizeDelegatedAccount moves 5 lamports from the SurplusVault and changes
+    /// this field from 10 to 15. If the account later shrinks and needs only 8
+    /// lamports, ResizeDelegatedAccount returns 7 lamports to the SurplusVault
+    /// and changes this field from 15 to 8.
+    ///
+    /// Although this value can be computed from the data length, it is cached so
+    /// the commit hot path does not fetch the Rent sysvar, which currently costs
+    /// roughly 110 CU.
+    pub rent_reserve_lamports: u64,
 
     /// Latest finalized commit sequence number applied to the delegated account.
     pub last_commit_seq: u32,
 
     /// Who requested undelegation, stored as `UndelegationRequester::value()`.
     pub undelegation_requester: u8,
+
+    /// Resize operation awaiting its matching commit.
+    ///
+    /// The first resize step stores these arguments. Later steps carry no
+    /// instruction arguments and continue from this value. The matching commit
+    /// clears it only after applying the complete target state.
+    pub resize_args: Option<ResizeDelegatedAccountArgs>,
 }
 
 impl DelegationState {

@@ -1,11 +1,12 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::DELEGATION_STATE_SEED, DelegationCluster,
-    DelegationState, UndelegationRequester,
+    DelegationState, SurplusVault, UndelegateArgs, UndelegationRequester,
 };
 use pinocchio::{
     address::{Address, PDA_MARKER},
     error::ProgramError,
+    sysvars::{rent::Rent, Sysvar},
     AccountView, ProgramResult,
 };
 use wheels::{
@@ -14,8 +15,8 @@ use wheels::{
 };
 
 use crate::{
-    legacy::processor::fast::utils::pda::close_pda,
-    processor::internal::return_account_to_owner,
+    legacy::processor::fast::utils::{pda::close_pda, LamportsOperation},
+    processor::internal::{return_account_to_owner, validate_surplus_vault},
 };
 
 /// Return a delegated account to its original owner.
@@ -27,15 +28,21 @@ use crate::{
 /// 3: `[writable]`         DelegationState PDA and temporary data buffer
 /// 4: `[]`                 DelegationCluster PDA
 /// 5: `[writable]`         DelegationState rent payer
+/// 6: `[writable]`         cluster SurplusVault PDA
 #[inline(never)]
 pub fn process_undelegate(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
-    let [current_validator, delegated_account, owner_program, delegation_state, delegation_cluster, delegation_rent_payer] =
-        require_n_accounts!(accounts, 6);
+    let [current_validator, delegated_account, owner_program, delegation_state, delegation_cluster, delegation_rent_payer, surplus_vault] =
+        require_n_accounts!(accounts, 7);
 
-    require!(data.is_empty(), ProgramError::InvalidInstructionData);
+    require!(
+        data.len() == UndelegateArgs::DATA_LEN,
+        ProgramError::InvalidInstructionData
+    );
+    // SAFETY: The exact-length check covers this entirely fixed-size layout.
+    let args = unsafe { UndelegateArgs::decode_unchecked(data) };
     require_signer!(current_validator);
     require!(current_validator.is_writable(), ProgramError::Immutable);
     require_owned_by!(delegated_account, &crate::fast::ID);
@@ -47,7 +54,7 @@ pub fn process_undelegate(
         DlpError::AccountDataTooLargeForUndelegation
     );
 
-    let state_bump = {
+    let (state_bump, rent_reserve_lamports, direct_cluster) = {
         // SAFETY: No account-data reference is alive yet. The canonical state
         // address authenticated below makes it distinct from the delegated
         // account, and its stored cluster binding makes it distinct from the
@@ -106,9 +113,8 @@ pub fn process_undelegate(
             delegation_rent_payer.address(),
             DlpError::InvalidReimbursementAddressForDelegationRent
         );
-        require_ge!(
-            delegated_account.lamports(),
-            state.lamports(),
+        require!(
+            state.resize_args().is_none(),
             DlpError::InvalidDelegatedState
         );
         match state.undelegation_requester() {
@@ -132,8 +138,8 @@ pub fn process_undelegate(
         );
         // SAFETY: The canonical DelegationState binds the exact cluster that
         // Delegate fully validated, clusters are not closeable, and the fixed
-        // prefix is complete. This is independent of Direct or fraud-proofs
-        // settlement.
+        // prefix is complete. The cluster mode below selects the settlement
+        // model without changing authentication.
         let cluster =
             unsafe { DelegationCluster::decode_unchecked(cluster_data) };
         require_eq_keys!(
@@ -142,9 +148,29 @@ pub fn process_undelegate(
             current_validator.address(),
             DlpError::InvalidAuthority
         );
+        validate_surplus_vault(surplus_vault, &cluster, true)?;
 
-        state_bump
+        (
+            state_bump,
+            state.rent_reserve_lamports(),
+            cluster.challenge_config().is_none(),
+        )
     };
+
+    require_ge!(
+        delegated_account.lamports(),
+        rent_reserve_lamports,
+        DlpError::InvalidDelegatedState
+    );
+
+    if direct_cluster {
+        settle_exit_lamports(
+            delegated_account,
+            surplus_vault,
+            args.settlement_lamports(),
+            rent_reserve_lamports,
+        )?;
+    }
 
     if !delegated_account.is_data_empty() {
         require!(owner_program.executable(), ProgramError::InvalidAccountData);
@@ -154,7 +180,33 @@ pub fn process_undelegate(
         delegated_account,
         owner_program,
         delegation_state,
+        surplus_vault,
         state_bump,
     )?;
     close_pda(delegation_state, delegation_rent_payer)
+}
+
+fn settle_exit_lamports(
+    delegated_account: &AccountView,
+    surplus_vault: &AccountView,
+    settlement_lamports: u64,
+    rent_reserve_lamports: u64,
+) -> ProgramResult {
+    let payout_lamports = settlement_lamports
+        .checked_sub(rent_reserve_lamports)
+        .ok_or(DlpError::InvalidDelegatedState)?;
+    if payout_lamports == 0 {
+        return Ok(());
+    }
+
+    require_ge!(
+        surplus_vault.lamports(),
+        Rent::get()?
+            .try_minimum_balance(SurplusVault::DATA_LEN)?
+            .checked_add(payout_lamports)
+            .ok_or(DlpError::Overflow)?,
+        DlpError::InsufficientSurplusVaultBalance
+    );
+    surplus_vault.lamports_decrement_by(payout_lamports)?;
+    delegated_account.lamports_increment_by(payout_lamports)
 }

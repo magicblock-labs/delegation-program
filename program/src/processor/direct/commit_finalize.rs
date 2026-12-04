@@ -9,12 +9,16 @@ use crate::processor::internal::{
 
 /// Commit and immediately apply one state update for a Direct cluster.
 ///
+/// The delegated account must already have the committed data length. Keeping
+/// resizing and rent movement in `ResizeDelegatedAccount` allows this path to
+/// leave every cluster-wide account read-only, so different delegated accounts
+/// in the same cluster can finalize in parallel.
+///
 /// Accounts:
-/// 0: `[signer, writable]` current validator and lamport settlement account
+/// 0: `[signer]`           current validator
 /// 1: `[writable]`         delegated account
 /// 2: `[writable]`         DelegationState PDA
 /// 3: `[]`                 DelegationCluster PDA
-/// 4: `[]`                 system program, required by system CPI
 #[inline(always)]
 pub fn process_commit_finalize(
     accounts: &[AccountView],
@@ -25,8 +29,7 @@ pub fn process_commit_finalize(
         delegated_account,
         delegation_state,
         delegation_cluster,
-        _system_program,
-    ] = require_n_accounts!(accounts, 5);
+    ] = require_n_accounts!(accounts, 4);
 
     // return: 89
 
@@ -45,7 +48,6 @@ pub fn process_commit_finalize(
 
             let input = CommitFinalizeInput {
                 commit_seq: args.commit_seq(),
-                lamports: args.lamports(),
                 allow_undelegation: args.allow_undelegation(),
                 state_update,
             };
@@ -70,7 +72,6 @@ pub fn process_commit_finalize(
 
             let input = CommitFinalizeInput {
                 commit_seq: args.commit_seq(),
-                lamports: args.lamports(),
                 allow_undelegation: args.allow_undelegation(),
                 state_update,
             };

@@ -4,11 +4,11 @@ use dpi::{
     instruction_builder::init_delegation_cluster,
     legacy::pda::fees_vault_pda,
     pda::{
-        delegation_cluster_pda, verifier_registry_pda, DELEGATION_CLUSTER_SEED,
-        VERIFIER_REGISTRY_SEED,
+        delegation_cluster_pda, surplus_vault_pda, verifier_registry_pda,
+        DELEGATION_CLUSTER_SEED, SURPLUS_VAULT_SEED, VERIFIER_REGISTRY_SEED,
     },
     ChallengeConfig, DelegationCluster, InitDelegationClusterArgs,
-    VerifierRegistry,
+    SurplusVault, VerifierRegistry,
 };
 use solana_program::{hash::Hash, native_token::LAMPORTS_PER_SOL};
 use solana_program_test::{BanksClient, ProgramTest};
@@ -72,6 +72,18 @@ async fn test_init_challenge_delegation_cluster() {
     assert_eq!(*cluster.current_validator(), args.current_validator);
     assert!(!cluster.paused());
     assert_eq!(*cluster.protocol_fee_vault(), fees_vault_pda());
+
+    let surplus_vault = surplus_vault_pda(&delegation_cluster);
+    assert_eq!(*cluster.surplus_vault(), surplus_vault);
+    let surplus_vault_account =
+        banks.get_account(surplus_vault).await.unwrap().unwrap();
+    let vault = SurplusVault::decode(&surplus_vault_account.data).unwrap();
+    let (_, expected_vault_bump) = Pubkey::find_program_address(
+        &[SURPLUS_VAULT_SEED, delegation_cluster.as_ref()],
+        &dpi::id(),
+    );
+    assert_eq!(vault.discriminator(), SurplusVault::DISCRIMINATOR);
+    assert_eq!(vault.bump(), expected_vault_bump);
 
     let expected_config = args.challenge_config.as_ref().unwrap();
     assert_eq!(*challenge_config.resolver(), expected_config.resolver);
@@ -241,7 +253,7 @@ async fn test_init_delegation_cluster_rejects_wrong_registry_pda() {
         challenge_cluster_args(),
     );
 
-    ix.accounts[4].pubkey = Pubkey::new_unique();
+    ix.accounts[5].pubkey = Pubkey::new_unique();
 
     let tx = Transaction::new_signed_with_payer(
         &[ix],

@@ -2,7 +2,7 @@ use delegation_program_interface as dpi;
 use dpi::{
     instruction_builder::update_delegation_cluster,
     legacy::pda::fees_vault_pda,
-    pda::{delegation_cluster_pda, DELEGATION_CLUSTER_SEED},
+    pda::{delegation_cluster_pda, surplus_vault_pda, DELEGATION_CLUSTER_SEED},
     ChallengeConfig, DelegationCluster, UpdateDelegationClusterArgs,
 };
 use solana_sdk::{
@@ -82,6 +82,10 @@ async fn test_update_delegation_cluster() {
     assert_eq!(*cluster.current_validator(), current_validator);
     assert!(!cluster.paused());
     assert_eq!(*cluster.protocol_fee_vault(), fees_vault_pda());
+    assert_eq!(
+        *cluster.surplus_vault(),
+        surplus_vault_pda(&delegation_cluster)
+    );
     assert_eq!(*challenge_config.resolver(), expected_config.resolver);
     assert_eq!(
         challenge_config.min_operator_bond(),

@@ -7,7 +7,7 @@ use wheels::layout::Encodable;
 
 use crate::{
     compat::{Compatize, Modernize},
-    pda::{delegation_cluster_pda, verifier_registry_pda},
+    pda::{delegation_cluster_pda, surplus_vault_pda, verifier_registry_pda},
     DlpV2Instruction, InitDelegationClusterArgs,
 };
 
@@ -26,6 +26,10 @@ pub fn init_delegation_cluster(
         AccountMeta::new_readonly(cluster_identity.modernize(), true),
         AccountMeta::new(delegation_cluster.modernize(), false),
         AccountMeta::new_readonly(system_program::id(), false),
+        AccountMeta::new(
+            surplus_vault_pda(&delegation_cluster).modernize(),
+            false,
+        ),
     ];
 
     if args.challenge_config.is_some() {

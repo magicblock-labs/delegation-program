@@ -2,9 +2,12 @@ use delegation_program_interface as dpi;
 use dpi::{
     compat::Pubkey,
     legacy::pda::fees_vault_pda,
-    pda::{DELEGATION_CLUSTER_SEED, VERIFIER_REGISTRY_SEED},
+    pda::{
+        DELEGATION_CLUSTER_SEED, SURPLUS_VAULT_SEED, VERIFIER_REGISTRY_SEED,
+    },
     ChallengeConfig, ChallengeConfigView, DelegationCluster,
-    InitDelegationClusterArgs, InitDelegationClusterArgsView, VerifierRegistry,
+    InitDelegationClusterArgs, InitDelegationClusterArgsView, SurplusVault,
+    VerifierRegistry,
 };
 use pinocchio::{
     cpi::{Seed, Signer},
@@ -30,16 +33,17 @@ use crate::{
 /// 1: `[signer]`           stable cluster identity
 /// 2: `[writable]`         DelegationCluster PDA
 /// 3: `[]`                 system program, required by system CPI
-/// 4: `[writable]`         VerifierRegistry PDA, optional in challenge mode
+/// 4: `[writable]`         cluster SurplusVault PDA
+/// 5: `[writable]`         VerifierRegistry PDA, optional in challenge mode
 #[inline(never)]
 pub fn process_init_delegation_cluster(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
     let (
-        [config_authority, cluster_identity, delegation_cluster, _system_program],
+        [config_authority, cluster_identity, delegation_cluster, _system_program, surplus_vault],
         optional_accounts,
-    ) = require_n_accounts_with_optionals!(accounts, 4);
+    ) = require_n_accounts_with_optionals!(accounts, 5);
     let verifier_registry = match optional_accounts.len() {
         0 => None,
         1 => Some(&optional_accounts[0]),
@@ -66,6 +70,13 @@ pub fn process_init_delegation_cluster(
         &crate::fast::ID,
         true,
         StandardCtx::new("delegation cluster"),
+    )?;
+    let surplus_vault_bump = require_uninitialized_pda(
+        surplus_vault,
+        &[SURPLUS_VAULT_SEED, delegation_cluster.address().as_ref()],
+        &crate::fast::ID,
+        true,
+        StandardCtx::new("surplus vault"),
     )?;
 
     let challenge_config = challenge_config.map(|config| ChallengeConfig {
@@ -111,9 +122,27 @@ pub fn process_init_delegation_cluster(
         current_validator: *args.current_validator(),
         paused: false,
         protocol_fee_vault: fees_vault_pda(),
+        surplus_vault: *surplus_vault.address(),
         challenge_config,
     }
     .encode_to(delegation_cluster.try_borrow_mut()?.as_mut())?;
+
+    create_pda(
+        surplus_vault,
+        &crate::fast::ID,
+        AccountSpace::CurrentRent(SurplusVault::DATA_LEN),
+        &[Signer::from(&[
+            Seed::from(SURPLUS_VAULT_SEED),
+            Seed::from(delegation_cluster.address().as_ref()),
+            Seed::from(&[surplus_vault_bump]),
+        ])],
+        config_authority,
+    )?;
+    SurplusVault {
+        discriminator: SurplusVault::DISCRIMINATOR,
+        bump: surplus_vault_bump,
+    }
+    .encode_to(surplus_vault.try_borrow_mut()?.as_mut())?;
 
     if let Some(verifier_registry) = verifier_registry {
         let verifier_registry_bump = require_uninitialized_pda(

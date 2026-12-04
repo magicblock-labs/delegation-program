@@ -78,6 +78,9 @@ pub struct DelegationCluster {
     /// Vault receiving protocol fees, penalties, or slashed funds.
     pub protocol_fee_vault: Pubkey,
 
+    /// Canonical vault holding pooled delegated-account liquidity for this cluster.
+    pub surplus_vault: Pubkey,
+
     /// `None` selects direct finalization; `Some` enables fraud proofs.
     #[flexible]
     pub challenge_config: Option<ChallengeConfig>,

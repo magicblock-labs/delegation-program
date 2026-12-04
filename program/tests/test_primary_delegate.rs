@@ -3,7 +3,7 @@ use delegation_program_interface as dpi;
 use dpi::{
     instruction_builder::{delegate, delegate_many, DelegateEntry},
     legacy::pda::{fees_vault_pda, DELEGATE_BUFFER_TAG},
-    pda::{delegation_state_pda, DELEGATION_STATE_SEED},
+    pda::{delegation_state_pda, surplus_vault_pda, DELEGATION_STATE_SEED},
     DelegateArgs, DelegationSeed, DelegationState, DlpV2Instruction,
     UndelegationRequester, DELEGATION_FEE_LAMPORTS,
 };
@@ -40,12 +40,15 @@ const DELEGATED_ACCOUNT_SEED: &[u8] = b"primary-delegated";
 const SECOND_DELEGATED_ACCOUNT_SEED: &[u8] = b"secondary-delegated";
 const DELEGATE_BUFFER_DATA: &[u8] = b"delegate buffer data";
 const SECOND_DELEGATE_BUFFER_DATA: &[u8] = b"another buffer value";
+const DELEGATED_ACCOUNT_SURPLUS: u64 = 1_000;
+const SECOND_DELEGATED_ACCOUNT_SURPLUS: u64 = 0;
 
 struct DelegateTestAccount {
     address: Pubkey,
     bump: u8,
     seed: &'static [u8],
     buffer_data: &'static [u8],
+    opening_lamports: u64,
 }
 
 struct DelegateTestContext {
@@ -54,6 +57,7 @@ struct DelegateTestContext {
     accounts: Vec<DelegateTestAccount>,
     delegation_cluster: Pubkey,
     protocol_fee_vault: Pubkey,
+    surplus_vault: Pubkey,
 }
 
 #[tokio::test]
@@ -69,6 +73,11 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
     let fee_vault_lamports = context
         .banks
         .get_balance(context.protocol_fee_vault)
+        .await
+        .unwrap();
+    let surplus_vault_lamports = context
+        .banks
+        .get_balance(context.surplus_vault)
         .await
         .unwrap();
 
@@ -107,7 +116,11 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
     assert_eq!(*state.delegation_cluster(), context.delegation_cluster);
     assert_eq!(*state.original_owner(), OWNER_PROGRAM_ID);
     assert_eq!(*state.rent_payer(), context.payer.pubkey());
-    assert_eq!(state.lamports(), delegated_account.lamports);
+    let rent_reserve =
+        Rent::default().minimum_balance(delegated.buffer_data.len());
+    assert_eq!(delegated_account.lamports, rent_reserve);
+    assert_eq!(state.delegated_lamports(), delegated.opening_lamports);
+    assert_eq!(state.rent_reserve_lamports(), rent_reserve);
     assert_eq!(state.last_commit_seq(), 0);
     assert_eq!(
         state.undelegation_requester(),
@@ -124,6 +137,14 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
             .await
             .unwrap(),
         fee_vault_lamports + DELEGATION_FEE_LAMPORTS
+    );
+    assert_eq!(
+        context
+            .banks
+            .get_balance(context.surplus_vault)
+            .await
+            .unwrap(),
+        surplus_vault_lamports + DELEGATED_ACCOUNT_SURPLUS
     );
 }
 
@@ -190,6 +211,11 @@ async fn test_delegate_delegates_multiple_accounts_atomically() {
         .get_balance(context.protocol_fee_vault)
         .await
         .unwrap();
+    let surplus_vault_lamports = context
+        .banks
+        .get_balance(context.surplus_vault)
+        .await
+        .unwrap();
     let instruction = delegate_many(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
@@ -234,7 +260,11 @@ async fn test_delegate_delegates_multiple_accounts_atomically() {
         assert_eq!(*state.delegation_cluster(), context.delegation_cluster);
         assert_eq!(*state.original_owner(), OWNER_PROGRAM_ID);
         assert_eq!(*state.rent_payer(), context.payer.pubkey());
-        assert_eq!(state.lamports(), delegated_account.lamports);
+        let rent_reserve =
+            Rent::default().minimum_balance(expected.buffer_data.len());
+        assert_eq!(delegated_account.lamports, rent_reserve);
+        assert_eq!(state.delegated_lamports(), expected.opening_lamports);
+        assert_eq!(state.rent_reserve_lamports(), rent_reserve);
     }
     assert_eq!(
         context
@@ -245,6 +275,16 @@ async fn test_delegate_delegates_multiple_accounts_atomically() {
         fee_vault_lamports
             + DELEGATION_FEE_LAMPORTS * context.accounts.len() as u64
     );
+    assert_eq!(
+        context
+            .banks
+            .get_balance(context.surplus_vault)
+            .await
+            .unwrap(),
+        surplus_vault_lamports
+            + DELEGATED_ACCOUNT_SURPLUS
+            + SECOND_DELEGATED_ACCOUNT_SURPLUS
+    );
 }
 
 #[tokio::test]
@@ -253,6 +293,11 @@ async fn test_delegate_rolls_back_batch_when_one_entry_is_invalid() {
     let fee_vault_lamports = context
         .banks
         .get_balance(context.protocol_fee_vault)
+        .await
+        .unwrap();
+    let surplus_vault_lamports = context
+        .banks
+        .get_balance(context.surplus_vault)
         .await
         .unwrap();
     let first = &context.accounts[0];
@@ -312,6 +357,14 @@ async fn test_delegate_rolls_back_batch_when_one_entry_is_invalid() {
             .unwrap(),
         fee_vault_lamports
     );
+    assert_eq!(
+        context
+            .banks
+            .get_balance(context.surplus_vault)
+            .await
+            .unwrap(),
+        surplus_vault_lamports
+    );
 }
 
 #[tokio::test]
@@ -370,7 +423,7 @@ async fn test_delegate_rejects_wrong_buffer_and_state_addresses() {
             ),
         )
         .unwrap();
-        instruction.accounts[6].pubkey = wrong_address;
+        instruction.accounts[7].pubkey = wrong_address;
 
         let result = submit_instruction(&context, instruction).await;
         assert!(
@@ -401,7 +454,7 @@ async fn test_delegate_rejects_wrong_buffer_and_state_addresses() {
             ),
         )
         .unwrap();
-        instruction.accounts[7].pubkey = wrong_address;
+        instruction.accounts[8].pubkey = wrong_address;
 
         let result = submit_instruction(&context, instruction).await;
         assert!(
@@ -477,6 +530,10 @@ async fn test_delegate_rejects_empty_batch() {
             AccountMeta::new_readonly(context.delegation_cluster, false),
             AccountMeta::new_readonly(system_program::id(), false),
             AccountMeta::new(context.protocol_fee_vault, false),
+            AccountMeta::new(
+                surplus_vault_pda(&context.delegation_cluster),
+                false,
+            ),
         ],
         data: [
             DlpV2Instruction::Delegate.to_vec(),
@@ -611,6 +668,99 @@ async fn test_delegate_rejects_non_system_owner_for_on_curve_account() {
     );
 }
 
+#[tokio::test]
+async fn test_delegate_funds_empty_zero_lamport_account_before_recording_state()
+{
+    let mut program_test = ProgramTest::default();
+    program_test.prefer_bpf(true);
+    program_test.add_program("delegation_program", dpi::ID, None);
+
+    let delegated_account = Keypair::new();
+    let config_authority = Keypair::new();
+    let opening_lamports = LAMPORTS_PER_SOL;
+    program_test.add_account(
+        delegated_account.pubkey(),
+        Account {
+            lamports: opening_lamports,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        config_authority.pubkey(),
+        Account {
+            lamports: LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        fees_vault_pda(),
+        Account {
+            lamports: Rent::default().minimum_balance(8),
+            data: vec![0; 8],
+            owner: dpi::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
+    let (banks, payer, blockhash) = program_test.start().await;
+    let delegation_cluster = initialize_delegation_cluster(
+        &banks,
+        &payer,
+        &config_authority,
+        blockhash,
+        direct_cluster_args(Pubkey::new_unique()),
+    )
+    .await;
+    let delegation_state =
+        delegation_state_pda(&delegated_account.pubkey().to_bytes().into());
+    let empty_account_rent = Rent::default().minimum_balance(0);
+    let instructions = [
+        solana_system_interface::instruction::transfer(
+            &delegated_account.pubkey(),
+            &payer.pubkey(),
+            opening_lamports,
+        ),
+        solana_system_interface::instruction::assign(
+            &delegated_account.pubkey(),
+            &dpi::id(),
+        ),
+        delegate(
+            payer.pubkey(),
+            system_program::id(),
+            delegation_cluster,
+            DelegateEntry::new(delegated_account.pubkey(), 0, vec![]),
+        )
+        .unwrap(),
+    ];
+    let transaction = Transaction::new_signed_with_payer(
+        &instructions,
+        Some(&payer.pubkey()),
+        &[&payer, &delegated_account],
+        banks.get_latest_blockhash().await.unwrap(),
+    );
+    banks.process_transaction(transaction).await.unwrap();
+
+    let delegated_account = banks
+        .get_account(delegated_account.pubkey())
+        .await
+        .unwrap()
+        .unwrap();
+    let state_account =
+        banks.get_account(delegation_state).await.unwrap().unwrap();
+    let state = DelegationState::decode(&state_account.data).unwrap();
+
+    assert_eq!(delegated_account.lamports, empty_account_rent);
+    assert_eq!(state.delegated_lamports(), empty_account_rent);
+    assert_eq!(state.rent_reserve_lamports(), empty_account_rent);
+}
+
 async fn setup_delegate_test() -> DelegateTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
@@ -636,9 +786,17 @@ async fn setup_delegate_test() -> DelegateTestContext {
         },
     );
     let mut delegated_accounts = Vec::new();
-    for (seed, buffer_data) in [
-        (DELEGATED_ACCOUNT_SEED, DELEGATE_BUFFER_DATA),
-        (SECOND_DELEGATED_ACCOUNT_SEED, SECOND_DELEGATE_BUFFER_DATA),
+    for (seed, buffer_data, surplus) in [
+        (
+            DELEGATED_ACCOUNT_SEED,
+            DELEGATE_BUFFER_DATA,
+            DELEGATED_ACCOUNT_SURPLUS,
+        ),
+        (
+            SECOND_DELEGATED_ACCOUNT_SEED,
+            SECOND_DELEGATE_BUFFER_DATA,
+            SECOND_DELEGATED_ACCOUNT_SURPLUS,
+        ),
     ] {
         let (address, bump) =
             Pubkey::find_program_address(&[seed], &OWNER_PROGRAM_ID);
@@ -651,7 +809,8 @@ async fn setup_delegate_test() -> DelegateTestContext {
         program_test.add_account(
             address,
             Account {
-                lamports: Rent::default().minimum_balance(buffer_data.len()),
+                lamports: Rent::default().minimum_balance(buffer_data.len())
+                    + surplus,
                 data: vec![0; buffer_data.len()],
                 owner: dpi::id(),
                 executable: false,
@@ -673,6 +832,9 @@ async fn setup_delegate_test() -> DelegateTestContext {
             bump,
             seed,
             buffer_data,
+            opening_lamports: Rent::default()
+                .minimum_balance(buffer_data.len())
+                + surplus,
         });
     }
     program_test.add_account(
@@ -695,6 +857,7 @@ async fn setup_delegate_test() -> DelegateTestContext {
         direct_cluster_args(Pubkey::new_unique()),
     )
     .await;
+    let surplus_vault = surplus_vault_pda(&delegation_cluster);
 
     DelegateTestContext {
         banks,
@@ -702,6 +865,7 @@ async fn setup_delegate_test() -> DelegateTestContext {
         accounts: delegated_accounts,
         delegation_cluster,
         protocol_fee_vault,
+        surplus_vault,
     }
 }
 
@@ -727,7 +891,7 @@ async fn submit_instruction(
     inner: Instruction,
 ) -> Result<(), solana_program_test::BanksClientError> {
     let mut accounts = inner.accounts;
-    for index in (5..accounts.len()).step_by(3) {
+    for index in (6..accounts.len()).step_by(3) {
         accounts[index].is_signer = false;
     }
     accounts.push(AccountMeta::new_readonly(dpi::id(), false));
@@ -755,7 +919,7 @@ fn owner_program_processor(
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let [_payer, original_owner, _delegation_cluster, _system_program, _protocol_fee_vault, account_triplets @ ..] =
+    let [_payer, original_owner, _delegation_cluster, _system_program, _protocol_fee_vault, _surplus_vault, account_triplets @ ..] =
         instruction_accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -766,7 +930,7 @@ fn owner_program_processor(
 
     let mut metas = Vec::with_capacity(instruction_accounts.len());
     for (index, account) in instruction_accounts.iter().enumerate() {
-        let is_signer = index == 0 || (index >= 5 && (index - 5) % 3 == 0);
+        let is_signer = index == 0 || (index >= 6 && (index - 6) % 3 == 0);
         metas.push(if account.is_writable {
             AccountMeta::new(*account.key, is_signer)
         } else {
