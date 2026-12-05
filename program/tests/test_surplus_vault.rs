@@ -203,6 +203,7 @@ async fn submit_undelegate(
         context.rent_payer,
         UndelegateArgs {
             settlement_lamports,
+            state_buffer_commit_seq: None,
         },
     )
     .unwrap();
@@ -228,6 +229,7 @@ async fn submit_repeated_undelegate(
         context.rent_payer,
         UndelegateArgs {
             settlement_lamports,
+            state_buffer_commit_seq: None,
         },
     )
     .unwrap();
