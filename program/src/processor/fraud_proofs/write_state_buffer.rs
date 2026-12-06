@@ -24,6 +24,24 @@ use crate::{
 
 /// Write payload bytes into a DLP-owned v2 StateBuffer.
 ///
+/// This instruction is cluster-neutral. It only verifies that `authority` signs
+/// for its own canonical buffer; consuming instructions decide whether that
+/// authority may use the payload in their particular flow.
+///
+/// `WriteStateBuffer` is deliberately authority-neutral because both sides may
+/// use it:
+///
+/// - Direct flow: the validator uploads payload bytes for
+///   `CommitFinalizeFromBuffer` and large-account undelegation.
+/// - Fraud-proof operator flow: the current validator/operator uploads and
+///   finalizes its state before `ProposeCommitment`.
+/// - Fraud-proof challenger flow: the challenger uploads its state after
+///   `RaiseChallenge` and before `ChallengerReveal`.
+///
+/// `payer` may differ from `authority`. The first write records the payer, and
+/// every path that eventually closes the buffer must return its rent to that
+/// recorded account.
+///
 /// Accounts:
 /// 0: `[signer, writable]` payer for StateBuffer rent
 /// 1: `[signer]`           authority identity for this buffer

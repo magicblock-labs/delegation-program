@@ -2,12 +2,14 @@ use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
     consts::RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR,
-    instruction_builder::undelegate,
+    instruction_builder::{undelegate, write_state_buffer},
     pda::{
         delegation_cluster_pda, delegation_state_pda,
-        delegation_state_pda_from_bump, surplus_vault_pda, SURPLUS_VAULT_SEED,
+        delegation_state_pda_from_bump, state_buffer_pda, surplus_vault_pda,
+        SURPLUS_VAULT_SEED,
     },
     DelegationCluster, DelegationState, SurplusVault, UndelegationRequester,
+    WriteStateBufferArgs,
 };
 use solana_program::{
     account_info::{next_account_info, AccountInfo},
@@ -40,6 +42,7 @@ struct UndelegateTestContext {
     banks: BanksClient,
     payer: Keypair,
     current_validator: Keypair,
+    buffer_rent_payer: Keypair,
     delegated_account: Pubkey,
     delegation_state: Pubkey,
     delegation_cluster: Pubkey,
@@ -264,7 +267,85 @@ async fn test_undelegate_rejects_unrequested_and_owner_requested_accounts() {
 }
 
 #[tokio::test]
-async fn test_undelegate_rejects_data_above_one_growth_step() {
+async fn test_undelegate_uses_finalized_state_buffer_for_large_account() {
+    let account_data =
+        vec![1; 2 * pinocchio::account::MAX_PERMITTED_DATA_INCREASE + 17];
+    let context = setup_undelegate_test(
+        account_data.clone(),
+        OWNER_PROGRAM_ID,
+        UndelegationRequester::Validator,
+        false,
+    )
+    .await;
+    let validator_lamports_before = context
+        .banks
+        .get_balance(context.current_validator.pubkey())
+        .await
+        .unwrap();
+
+    upload_state_buffer(&context, 1, &account_data).await;
+    let state_buffer = state_buffer_pda(
+        &context.delegated_account,
+        1,
+        &context.current_validator.pubkey(),
+    );
+    let state_buffer_lamports = context
+        .banks
+        .get_account(state_buffer)
+        .await
+        .unwrap()
+        .unwrap()
+        .lamports;
+    let buffer_rent_payer_lamports = context
+        .banks
+        .get_balance(context.buffer_rent_payer.pubkey())
+        .await
+        .unwrap();
+
+    submit_undelegate_with_state_buffer(&context, 1)
+        .await
+        .unwrap();
+
+    let delegated_account = context
+        .banks
+        .get_account(context.delegated_account)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(delegated_account.owner, OWNER_PROGRAM_ID);
+    assert_eq!(delegated_account.data, account_data);
+    assert!(context
+        .banks
+        .get_account(context.delegation_state)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(context
+        .banks
+        .get_account(state_buffer)
+        .await
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        context
+            .banks
+            .get_balance(context.current_validator.pubkey())
+            .await
+            .unwrap(),
+        validator_lamports_before,
+    );
+    assert_eq!(
+        context
+            .banks
+            .get_balance(context.buffer_rent_payer.pubkey())
+            .await
+            .unwrap(),
+        buffer_rent_payer_lamports + state_buffer_lamports,
+    );
+}
+
+#[tokio::test]
+async fn test_undelegate_rejects_large_account_without_state_buffer() {
     let context = setup_undelegate_test(
         vec![1; pinocchio::account::MAX_PERMITTED_DATA_INCREASE + 1],
         OWNER_PROGRAM_ID,
@@ -281,6 +362,41 @@ async fn test_undelegate_rejects_data_above_one_growth_step() {
     );
 }
 
+async fn upload_state_buffer(
+    context: &UndelegateTestContext,
+    commit_seq: u32,
+    payload: &[u8],
+) {
+    for (index, chunk) in payload.chunks(512).enumerate() {
+        let instruction = write_state_buffer(
+            context.buffer_rent_payer.pubkey(),
+            context.current_validator.pubkey(),
+            context.delegated_account,
+            WriteStateBufferArgs {
+                commit_seq,
+                total_len: payload.len() as u32,
+                offset: (index * 512) as u32,
+                chunk: chunk.to_vec(),
+            },
+        );
+        let transaction = Transaction::new_signed_with_payer(
+            &[instruction],
+            Some(&context.payer.pubkey()),
+            &[
+                &context.payer,
+                &context.current_validator,
+                &context.buffer_rent_payer,
+            ],
+            context.banks.get_latest_blockhash().await.unwrap(),
+        );
+        context
+            .banks
+            .process_transaction(transaction)
+            .await
+            .unwrap();
+    }
+}
+
 async fn submit_undelegate(
     context: &UndelegateTestContext,
     validator: &Keypair,
@@ -291,8 +407,10 @@ async fn submit_undelegate(
         context.original_owner,
         context.delegation_cluster,
         context.delegation_rent_payer,
+        None,
         dpi::UndelegateArgs {
             settlement_lamports: context.settlement_lamports,
+            state_buffer_commit_seq: None,
         },
     )
     .unwrap();
@@ -300,6 +418,33 @@ async fn submit_undelegate(
         &[instruction],
         Some(&context.payer.pubkey()),
         &[&context.payer, validator],
+        context.banks.get_latest_blockhash().await.unwrap(),
+    );
+
+    context.banks.process_transaction(transaction).await
+}
+
+async fn submit_undelegate_with_state_buffer(
+    context: &UndelegateTestContext,
+    state_buffer_commit_seq: u32,
+) -> Result<(), BanksClientError> {
+    let instruction = undelegate(
+        context.current_validator.pubkey(),
+        context.delegated_account,
+        context.original_owner,
+        context.delegation_cluster,
+        context.delegation_rent_payer,
+        Some(context.buffer_rent_payer.pubkey()),
+        dpi::UndelegateArgs {
+            settlement_lamports: context.settlement_lamports,
+            state_buffer_commit_seq: Some(state_buffer_commit_seq),
+        },
+    )
+    .unwrap();
+    let transaction = Transaction::new_signed_with_payer(
+        &[instruction],
+        Some(&context.payer.pubkey()),
+        &[&context.payer, &context.current_validator],
         context.banks.get_latest_blockhash().await.unwrap(),
     );
 
@@ -342,6 +487,7 @@ async fn setup_undelegate_test_with_balances(
     );
 
     let current_validator = Keypair::new();
+    let buffer_rent_payer = Keypair::new();
     let delegation_rent_payer = Pubkey::new_unique();
     let delegated_account = if original_owner == system_program::id() {
         Pubkey::new_unique()
@@ -362,6 +508,16 @@ async fn setup_undelegate_test_with_balances(
 
     program_test.add_account(
         current_validator.pubkey(),
+        Account {
+            lamports: 10 * LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        buffer_rent_payer.pubkey(),
         Account {
             lamports: 10 * LAMPORTS_PER_SOL,
             data: vec![],
@@ -474,6 +630,7 @@ async fn setup_undelegate_test_with_balances(
         banks,
         payer,
         current_validator,
+        buffer_rent_payer,
         delegated_account,
         delegation_state,
         delegation_cluster,
@@ -489,13 +646,14 @@ fn owner_program_processor(
     accounts: &[AccountInfo],
     data: &[u8],
 ) -> ProgramResult {
-    let Some((&state_bump, trailing)) = data
+    let Some((&state_bump, source_offset)) = data
         .strip_prefix(&RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR)
         .and_then(|data| data.split_first())
     else {
         return Err(ProgramError::InvalidInstructionData);
     };
-    if program_id != &OWNER_PROGRAM_ID || !trailing.is_empty() {
+    if program_id != &OWNER_PROGRAM_ID || !matches!(source_offset.len(), 0 | 4)
+    {
         return Err(ProgramError::InvalidInstructionData);
     }
 
@@ -515,7 +673,20 @@ fn owner_program_processor(
         return Err(ProgramError::InvalidAccountData);
     }
 
-    let buffer_data = delegation_state.try_borrow_data()?;
+    let source = if source_offset.is_empty() {
+        delegation_state
+    } else {
+        next_account_info(&mut accounts)?
+    };
+    let source_offset = if source_offset.is_empty() {
+        0
+    } else {
+        u32::from_le_bytes(source_offset.try_into().unwrap()) as usize
+    };
+    let source_data = source.try_borrow_data()?;
+    let buffer_data = source_data
+        .get(source_offset..)
+        .ok_or(ProgramError::InvalidAccountData)?;
     let mut delegated_data = delegated_account.try_borrow_mut_data()?;
     if delegated_data.len() != buffer_data.len() {
         return Err(ProgramError::InvalidAccountData);
