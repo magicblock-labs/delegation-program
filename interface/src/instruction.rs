@@ -19,7 +19,7 @@ pub enum DlpV2Instruction {
     ProposeCommitment = 105,
     /// Records approval from the selected verifier for a v2 commitment.
     ApproveCommitment = 106,
-    /// Writes account-state payload bytes into a state buffer.
+    /// Writes account-state payload bytes for Direct or fraud-proof consumption.
     ///
     /// TODO (snawaz/optimization): we can split this into two instructions such that 
     /// InitStateBuffer takes more arguments and AppendStateBuffer takes as less as
@@ -41,7 +41,7 @@ pub enum DlpV2Instruction {
     CommitFinalizeFromBuffer = 114,
     /// Handles resize and rent changes outside the parallel commit hot path.
     ResizeDelegatedAccount = 115,
-    /// Returns a delegated account to its original owner.
+    /// Returns a Direct or fraud-proof delegated account to its original owner.
     Undelegate = 116,
     /// Closes a state buffer and returns its rent to the stored payer.
     CloseStateBuffer = 117,

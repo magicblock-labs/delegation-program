@@ -2,9 +2,13 @@ use wheels::fixed_offset_layout;
 
 use crate::{compat::Pubkey, error::DlpError};
 
+/// Chunked account-state transport shared by Direct and fraud-proof flows.
+///
 /// PDA: `["state-buffer", account, commit_seq, authority]`.
-/// Created by `WriteStateBuffer`.
-/// Closed by `CloseStateBuffer` when no live commitment needs it.
+/// Created by `WriteStateBuffer`. Creating one does not grant `authority` a
+/// protocol role; the instruction that consumes the buffer authorizes its use.
+/// Closed by `CloseStateBuffer`, or by a consuming instruction such as buffered
+/// `Undelegate`, with all remaining rent returned to `rent_payer`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[fixed_offset_layout(buffer_offset = 0)]
 pub struct StateBuffer {

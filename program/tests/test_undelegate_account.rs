@@ -42,6 +42,7 @@ struct UndelegateTestContext {
     banks: BanksClient,
     payer: Keypair,
     current_validator: Keypair,
+    buffer_rent_payer: Keypair,
     delegated_account: Pubkey,
     delegation_state: Pubkey,
     delegation_cluster: Pubkey,
@@ -288,12 +289,18 @@ async fn test_undelegate_uses_finalized_state_buffer_for_large_account() {
         1,
         &context.current_validator.pubkey(),
     );
-    assert!(context
+    let state_buffer_lamports = context
         .banks
         .get_account(state_buffer)
         .await
         .unwrap()
-        .is_some());
+        .unwrap()
+        .lamports;
+    let buffer_rent_payer_lamports = context
+        .banks
+        .get_balance(context.buffer_rent_payer.pubkey())
+        .await
+        .unwrap();
 
     submit_undelegate_with_state_buffer(&context, 1)
         .await
@@ -327,6 +334,14 @@ async fn test_undelegate_uses_finalized_state_buffer_for_large_account() {
             .unwrap(),
         validator_lamports_before,
     );
+    assert_eq!(
+        context
+            .banks
+            .get_balance(context.buffer_rent_payer.pubkey())
+            .await
+            .unwrap(),
+        buffer_rent_payer_lamports + state_buffer_lamports,
+    );
 }
 
 #[tokio::test]
@@ -354,7 +369,7 @@ async fn upload_state_buffer(
 ) {
     for (index, chunk) in payload.chunks(512).enumerate() {
         let instruction = write_state_buffer(
-            context.current_validator.pubkey(),
+            context.buffer_rent_payer.pubkey(),
             context.current_validator.pubkey(),
             context.delegated_account,
             WriteStateBufferArgs {
@@ -367,7 +382,11 @@ async fn upload_state_buffer(
         let transaction = Transaction::new_signed_with_payer(
             &[instruction],
             Some(&context.payer.pubkey()),
-            &[&context.payer, &context.current_validator],
+            &[
+                &context.payer,
+                &context.current_validator,
+                &context.buffer_rent_payer,
+            ],
             context.banks.get_latest_blockhash().await.unwrap(),
         );
         context
@@ -388,6 +407,7 @@ async fn submit_undelegate(
         context.original_owner,
         context.delegation_cluster,
         context.delegation_rent_payer,
+        None,
         dpi::UndelegateArgs {
             settlement_lamports: context.settlement_lamports,
             state_buffer_commit_seq: None,
@@ -414,6 +434,7 @@ async fn submit_undelegate_with_state_buffer(
         context.original_owner,
         context.delegation_cluster,
         context.delegation_rent_payer,
+        Some(context.buffer_rent_payer.pubkey()),
         dpi::UndelegateArgs {
             settlement_lamports: context.settlement_lamports,
             state_buffer_commit_seq: Some(state_buffer_commit_seq),
@@ -466,6 +487,7 @@ async fn setup_undelegate_test_with_balances(
     );
 
     let current_validator = Keypair::new();
+    let buffer_rent_payer = Keypair::new();
     let delegation_rent_payer = Pubkey::new_unique();
     let delegated_account = if original_owner == system_program::id() {
         Pubkey::new_unique()
@@ -486,6 +508,16 @@ async fn setup_undelegate_test_with_balances(
 
     program_test.add_account(
         current_validator.pubkey(),
+        Account {
+            lamports: 10 * LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        buffer_rent_payer.pubkey(),
         Account {
             lamports: 10 * LAMPORTS_PER_SOL,
             data: vec![],
@@ -598,6 +630,7 @@ async fn setup_undelegate_test_with_balances(
         banks,
         payer,
         current_validator,
+        buffer_rent_payer,
         delegated_account,
         delegation_state,
         delegation_cluster,

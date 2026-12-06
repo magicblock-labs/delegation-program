@@ -11,7 +11,28 @@ use crate::{
     DlpV2Instruction, WriteStateBufferArgs,
 };
 
-/// Builds the instruction that writes account-state payload bytes to a buffer.
+/// Builds one chunk write to a DLP-owned state buffer.
+///
+/// `WriteStateBuffer` is shared by Direct and fraud-proof flows. The expected
+/// authority depends on how the buffer will be consumed:
+///
+/// - a Direct-cluster validator stages bytes for `CommitFinalizeFromBuffer` or
+///   buffered undelegation;
+/// - the current validator, acting as the operator, stages its state before
+///   `ProposeCommitment`;
+/// - after `RaiseChallenge`, a challenger stages its state before
+///   `ChallengerReveal`.
+///
+/// The instruction is intentionally cluster-neutral. Any signer can create a
+/// buffer under its own authority, but doing so grants no protocol role. The
+/// consuming instruction decides whether that authority and payload are valid
+/// for its flow.
+///
+/// `payer` funds the buffer account and may differ from `authority`. The first
+/// write records both identities. But it creates a contract: wherever the
+/// buffer is eventually closed, its rent must return to the recorded payer. Our
+/// previous code violated that contract by returning rent to the validator when
+/// buffered undelegation closed a buffer funded by another account.
 pub fn write_state_buffer(
     payer: Pubkey,
     authority: Pubkey,

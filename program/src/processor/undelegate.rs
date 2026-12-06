@@ -23,6 +23,22 @@ use crate::{
 
 /// Return a delegated account to its original owner.
 ///
+/// This instruction serves both cluster modes: Direct or FraudProof. Direct
+/// undelegation settles the requested lamport balance from the cluster surplus
+/// vault. FraudProof finalization has already settled the selected balance, so
+/// that mode skips the settlement step here.
+///
+/// Ordinary-size accounts reuse `DelegationState` as the temporary byte buffer
+/// passed to the owner callback. If the account exceeds Solana's one-instruction
+/// data-growth limit, the caller must instead provide a finalized `StateBuffer`
+/// containing the current account bytes. That buffer is transport only: its
+/// authority must be the current validator, regardless of which state won an
+/// earlier fraud-proof dispute.
+///
+/// Buffered undelegation consumes and closes the `StateBuffer`. Its rent must be
+/// returned to the payer recorded by the first `WriteStateBuffer` call, which
+/// may differ from the current validator.
+///
 /// Accounts:
 /// 0: `[signer, writable]` current cluster validator
 /// 1: `[writable]`         delegated account
@@ -32,6 +48,7 @@ use crate::{
 /// 5: `[writable]`         DelegationState rent payer
 /// 6: `[writable]`         cluster SurplusVault PDA
 /// 7: `[writable, optional]` finalized full-state buffer
+/// 8: `[writable, optional]` StateBuffer rent payer
 #[inline(never)]
 pub fn process_undelegate(
     accounts: &[AccountView],
@@ -63,14 +80,16 @@ pub fn process_undelegate(
             );
             None
         }
-        (Some(commit_seq), [state_buffer]) => {
+        (Some(commit_seq), [state_buffer, rent_payer]) => {
+            require!(rent_payer.is_writable(), ProgramError::Immutable);
             validate_undelegation_state_buffer(
                 current_validator,
                 delegated_account,
                 state_buffer,
+                rent_payer,
                 commit_seq,
             )?;
-            Some(state_buffer)
+            Some((state_buffer, rent_payer))
         }
         _ => return Err(ProgramError::InvalidInstructionData),
     };
@@ -208,12 +227,12 @@ pub fn process_undelegate(
         delegated_account,
         owner_program,
         delegation_state,
-        state_buffer,
+        state_buffer.map(|(state_buffer, _)| state_buffer),
         surplus_vault,
         state_bump,
     )?;
-    if let Some(state_buffer) = state_buffer {
-        close_consumed_state_buffer(state_buffer, current_validator)?;
+    if let Some((state_buffer, rent_payer)) = state_buffer {
+        close_consumed_state_buffer(state_buffer, rent_payer)?;
     }
     close_pda(delegation_state, delegation_rent_payer)
 }
@@ -222,6 +241,7 @@ fn validate_undelegation_state_buffer(
     current_validator: &AccountView,
     delegated_account: &AccountView,
     state_buffer: &AccountView,
+    rent_payer: &AccountView,
     commit_seq: u32,
 ) -> ProgramResult {
     require_owned_by!(state_buffer, &crate::fast::ID);
@@ -256,7 +276,7 @@ fn validate_undelegation_state_buffer(
     );
     require_eq_keys!(
         state.rent_payer(),
-        current_validator.address(),
+        rent_payer.address(),
         DlpError::InvalidStateBufferRentPayer
     );
     require_eq_keys!(
