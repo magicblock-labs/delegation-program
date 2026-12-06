@@ -69,8 +69,6 @@ pub struct DelegationState {
 
 impl DelegationState {
     pub const DISCRIMINATOR: [u8; 8] = *b"v2delst0";
-    pub const MAX_SEEDS: usize = 8;
-    pub const MAX_SEED_LEN: usize = 32;
 }
 
 /// Identifies who requested that a delegated account be undelegated.

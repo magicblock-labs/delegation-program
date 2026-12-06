@@ -1,23 +1,20 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
-    legacy::pda::DELEGATE_BUFFER_TAG,
     pda::{DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED},
-    DelegateArgs, DelegationCluster, DelegationState, UndelegationRequester,
+    DelegationCluster, DelegationState, UndelegationRequester,
     DELEGATION_FEE_LAMPORTS,
 };
 use pinocchio::{
-    address::{address_eq, Address, PDA_MARKER},
+    address::{Address, PDA_MARKER},
     cpi::{Seed, Signer},
     error::ProgramError,
     sysvars::{clock::Clock, rent::Rent, Sysvar},
     AccountView, ProgramResult,
 };
-use pinocchio_system::instructions as system;
 use wheels::{
     layout::Decodable, require, require_eq, require_eq_keys, require_ge,
-    require_le, require_n_accounts_with_optionals, require_owned_by,
-    require_signer,
+    require_n_accounts_with_optionals, require_owned_by, require_signer,
 };
 
 use crate::{
@@ -41,9 +38,9 @@ use crate::{
 /// 4: `[writable]`         cluster protocol fee vault
 /// 5: `[writable]`         cluster SurplusVault PDA
 ///
-/// The following account triplet is repeated for each encoded entry:
+/// The following account triplet is repeated for each delegated account:
 /// - `[signer, writable]` delegated account, signed by its owner program
-/// - `[writable]`         owner-program delegate buffer PDA
+/// - `[]`                 owner-selected source buffer
 /// - `[writable]`         DelegationState PDA
 ///
 /// In the normal owner-program CPI flow, each delegated PDA needs one signer-seed
@@ -64,12 +61,14 @@ pub fn process_delegate(
 
     require_signer!(payer);
 
-    let args = DelegateArgs::decode(data)?;
-    let entries = args.entries();
-    require!(!entries.is_empty(), ProgramError::InvalidInstructionData);
+    require!(data.is_empty(), ProgramError::InvalidInstructionData);
+    require!(
+        !account_triplets.is_empty(),
+        ProgramError::InvalidInstructionData
+    );
     require_eq!(
-        account_triplets.len(),
-        entries.len() * 3,
+        account_triplets.len() % 3,
+        0,
         ProgramError::InvalidInstructionData
     );
 
@@ -108,18 +107,28 @@ pub fn process_delegate(
     validate_surplus_vault(surplus_vault, &delegation_cluster_state, true)?;
     drop(delegation_cluster_data);
 
-    let delegation_fees = DELEGATION_FEE_LAMPORTS
-        .checked_mul(entries.len() as u64)
-        .ok_or(DlpError::Overflow)?;
-
     let rent = Rent::get()?;
     let delegation_state_rent =
         rent.try_minimum_balance(DelegationState::DATA_LEN)?;
     let delegation_slot = Clock::get()?.slot;
 
-    for (entry, account_triplet) in
-        entries.iter().zip(account_triplets.chunks_exact(3))
-    {
+    // CHECKPOINT: The following checks are deliberately omitted:
+    //
+    // - delegated-account seeds, bump, curve status, and PDA derivation: signer
+    //   privilege already proves that the private-key holder or owner program
+    //   authorized the delegation. That authority can also choose the program
+    //   to which the account will later be returned;
+    //
+    // - delegate-buffer PDA derivation, bump, owner, and writability: the
+    //   authorized owner can choose arbitrary account bytes before delegation,
+    //   so authenticating where those same bytes were staged grants no extra
+    //   security. Delegate only reads the buffer and retains the exact-length
+    //   check required by `copy_from_slice`.
+    //
+    // The delegated account must still be a signer owned by DLP, and the
+    // canonical DelegationState is still derived and validated below. Any check
+    // not listed here must not be assumed safe to omit.
+    for account_triplet in account_triplets.chunks_exact(3) {
         let [delegated_account, delegate_buffer, delegation_state] =
             account_triplet
         else {
@@ -128,20 +137,6 @@ pub fn process_delegate(
 
         require_signer!(delegated_account);
         require_owned_by!(delegated_account, &crate::fast::ID);
-        validate_delegated_account(delegated_account, original_owner, &entry)?;
-
-        let delegate_buffer_bump = [entry.delegate_buffer_bump()];
-        require_pda_hash(
-            delegate_buffer,
-            &[
-                DELEGATE_BUFFER_TAG,
-                delegated_account.address().as_ref(),
-                &delegate_buffer_bump,
-                original_owner.address().as_ref(),
-                PDA_MARKER,
-            ],
-            true,
-        )?;
 
         let delegation_state_bump = dpi::requires::require_uninitialized_pda(
             delegation_state,
@@ -154,16 +149,44 @@ pub fn process_delegate(
 
         let required_rent =
             rent.try_minimum_balance(delegated_account.data_len())?;
-        if delegated_account.lamports() == 0
+        let delegated_account_top_up = if delegated_account.lamports() == 0
             && delegated_account.is_data_empty()
         {
-            system::Transfer {
-                from: payer,
-                to: delegated_account,
-                lamports: required_rent,
-            }
-            .invoke()?;
+            required_rent
+        } else {
+            0
+        };
+        let outgoing_lamports = DELEGATION_FEE_LAMPORTS
+            .checked_add(delegated_account_top_up)
+            .ok_or(DlpError::Overflow)?;
+        let state_creation_lamports = delegation_state_rent
+            .checked_add(outgoing_lamports)
+            .ok_or(DlpError::Overflow)?;
+
+        create_pda_with_rent_exempt_lamports(
+            delegation_state,
+            &crate::fast::ID,
+            DelegationState::DATA_LEN,
+            state_creation_lamports,
+            &[Signer::from(&[
+                Seed::from(DELEGATION_STATE_SEED),
+                Seed::from(delegated_account.address().as_ref()),
+                Seed::from(&delegation_state_bump_seed),
+            ])],
+            payer,
+        )?;
+
+        // The payer already funds DelegationState creation. Temporarily include
+        // the delegation fee and any empty-account rent in that transfer, then
+        // distribute them directly from the newly DLP-owned state account. This
+        // avoids separate System Program transfer CPIs.
+        delegation_state.lamports_decrement_by(outgoing_lamports)?;
+        protocol_fee_vault.lamports_increment_by(DELEGATION_FEE_LAMPORTS)?;
+        if delegated_account_top_up != 0 {
+            delegated_account
+                .lamports_increment_by(delegated_account_top_up)?;
         }
+
         let delegated_account_lamports = delegated_account.lamports();
         require_ge!(
             delegated_account_lamports,
@@ -180,19 +203,6 @@ pub fn process_delegate(
             // DelegationState.
             0
         };
-
-        create_pda_with_rent_exempt_lamports(
-            delegation_state,
-            &crate::fast::ID,
-            DelegationState::DATA_LEN,
-            delegation_state_rent,
-            &[Signer::from(&[
-                Seed::from(DELEGATION_STATE_SEED),
-                Seed::from(delegated_account.address().as_ref()),
-                Seed::from(&delegation_state_bump_seed),
-            ])],
-            payer,
-        )?;
 
         let mut state = DelegationState::decode_mut(delegation_state)?;
         *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
@@ -213,12 +223,12 @@ pub fn process_delegate(
             UndelegationRequester::None.value();
         state.resize_args_mut().set(None)?;
 
+        require_eq!(
+            delegate_buffer.data_len(),
+            delegated_account.data_len(),
+            ProgramError::InvalidAccountData
+        );
         if !delegate_buffer.is_data_empty() {
-            require_eq!(
-                delegate_buffer.data_len(),
-                delegated_account.data_len(),
-                ProgramError::InvalidAccountData
-            );
             delegated_account
                 .try_borrow_mut()?
                 .copy_from_slice(delegate_buffer.try_borrow()?.as_ref());
@@ -227,74 +237,6 @@ pub fn process_delegate(
         delegated_account.lamports_decrement_by(surplus_lamports)?;
         surplus_vault.lamports_increment_by(surplus_lamports)?;
     }
-
-    // One delegation session starts for each entry. Aggregate their fees into
-    // one transfer after every entry succeeds; transaction atomicity rolls the
-    // transfer back together with the delegation if a later operation fails.
-    system::Transfer {
-        from: payer,
-        to: protocol_fee_vault,
-        lamports: delegation_fees,
-    }
-    .invoke()?;
-
-    Ok(())
-}
-
-fn validate_delegated_account(
-    delegated_account: &AccountView,
-    original_owner: &AccountView,
-    args: &dpi::DelegateAccountArgsView<'_>,
-) -> ProgramResult {
-    let seeds = args.seeds();
-    require_le!(
-        seeds.len(),
-        DelegationState::MAX_SEEDS,
-        DlpError::TooManySeeds
-    );
-
-    if is_on_curve_fast(delegated_account.address()) {
-        require_eq_keys!(
-            original_owner.address(),
-            &pinocchio_system::ID,
-            ProgramError::IncorrectProgramId
-        );
-        require_eq!(seeds.len(), 0, ProgramError::InvalidInstructionData);
-        require_eq!(
-            args.delegated_account_bump(),
-            0,
-            ProgramError::InvalidInstructionData
-        );
-        return Ok(());
-    }
-
-    require!(!seeds.is_empty(), ProgramError::InvalidInstructionData);
-
-    let mut pda_hash_input: [&[u8]; DelegationState::MAX_SEEDS + 3] =
-        [&[]; DelegationState::MAX_SEEDS + 3];
-    for (index, seed) in seeds.iter().enumerate() {
-        require_le!(
-            seed.value().len(),
-            DelegationState::MAX_SEED_LEN,
-            ProgramError::MaxSeedLengthExceeded
-        );
-        pda_hash_input[index] = seed.value();
-    }
-    let delegated_account_bump = [args.delegated_account_bump()];
-    pda_hash_input[seeds.len()] = &delegated_account_bump;
-
-    let owner = if address_eq(original_owner.address(), &pinocchio_system::ID) {
-        &crate::fast::ID
-    } else {
-        original_owner.address()
-    };
-    pda_hash_input[seeds.len() + 1] = owner.as_ref();
-    pda_hash_input[seeds.len() + 2] = PDA_MARKER;
-    require_pda_hash(
-        delegated_account,
-        &pda_hash_input[..seeds.len() + 3],
-        false,
-    )?;
 
     Ok(())
 }
