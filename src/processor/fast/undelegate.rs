@@ -369,6 +369,13 @@ pub(crate) fn process_undelegation_with_cpi(
         return Err(DlpError::InvalidValidatorBalanceAfterCPI.into());
     }
 
+    // Verify validator account state after CPI
+    if !address_eq(unsafe { validator.owner() }, &pinocchio_system::ID)
+        || !validator.is_data_empty()
+    {
+        return Err(DlpError::InvalidValidatorAccountAfterCPI.into());
+    }
+
     // Check that the owner program properly moved the state back into the original account during CPI
     if delegated_account.try_borrow()?.as_ref()
         != undelegate_buffer_account.try_borrow()?.as_ref()
