@@ -21,9 +21,9 @@ pub enum DlpV2Instruction {
     ApproveCommitment = 106,
     /// Writes account-state payload bytes for Direct or fraud-proof consumption.
     ///
-    /// TODO (snawaz/optimization): we can split this into two instructions such that 
+    /// TODO (snawaz/optimization): we can split this into two instructions such that
     /// InitStateBuffer takes more arguments and AppendStateBuffer takes as less as
-    /// possible. 
+    /// possible.
     WriteStateBuffer = 107,
     /// Applies an approved v2 commitment to the delegated account.
     FinalizeCommitment = 108,
@@ -56,3 +56,17 @@ impl DlpV2Instruction {
         self.into()
     }
 }
+
+#[cfg(feature = "instruction")]
+mod buffer;
+#[cfg(feature = "instruction")]
+mod cluster;
+#[cfg(feature = "instruction")]
+mod delegation;
+#[cfg(feature = "instruction")]
+mod direct;
+#[cfg(feature = "instruction")]
+mod fraud_proofs;
+
+#[cfg(feature = "instruction")]
+pub use {buffer::*, cluster::*, delegation::*, direct::*, fraud_proofs::*};

@@ -1,7 +1,7 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::write_state_buffer, pda::state_buffer_pda,
-    StateBuffer, WriteStateBufferArgs,
+    instruction::write_state_buffer, pda::state_buffer_pda, StateBuffer,
+    WriteStateBufferArgs,
 };
 use solana_program::{hash::Hash, native_token::LAMPORTS_PER_SOL};
 use solana_program_test::{

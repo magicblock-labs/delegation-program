@@ -1,7 +1,7 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::{commit_finalize, undelegate},
+    instruction::{commit_finalize, undelegate},
     pda::{
         delegation_cluster_pda, delegation_state_pda, surplus_vault_pda,
         DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED, SURPLUS_VAULT_SEED,

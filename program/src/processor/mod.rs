@@ -1,20 +1,18 @@
 use delegation_program_interface as dpi;
-mod bootstrap;
-mod close_state_buffer;
-mod delegate;
+mod buffer;
+mod cluster;
+mod delegation;
 mod direct;
 mod fraud_proofs;
 pub(crate) mod internal;
-mod undelegate;
 
-pub use bootstrap::*;
-pub use close_state_buffer::*;
-pub use delegate::*;
+pub use buffer::*;
+pub use cluster::*;
+pub use delegation::*;
 pub use direct::*;
 use dpi::DlpV2Instruction;
 pub use fraud_proofs::*;
 use pinocchio::{AccountView, ProgramResult};
-pub use undelegate::*;
 
 #[inline(never)]
 pub fn process_instruction(

@@ -2,7 +2,7 @@ use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
     diff::compute_diff,
-    instruction_builder::{
+    instruction::{
         close_state_buffer, commit_finalize, commit_finalize_from_buffer,
         resize_delegated_account, resize_delegated_account_instructions,
         write_state_buffer,

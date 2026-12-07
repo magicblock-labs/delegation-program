@@ -1,6 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::update_delegation_cluster,
+    instruction::update_delegation_cluster,
     legacy::pda::fees_vault_pda,
     pda::{delegation_cluster_pda, surplus_vault_pda, DELEGATION_CLUSTER_SEED},
     ChallengeConfig, DelegationCluster, UpdateDelegationClusterArgs,

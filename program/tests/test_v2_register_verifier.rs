@@ -1,6 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::register_verifier, pda::VERIFIER_BOND_SEED,
+    instruction::register_verifier, pda::VERIFIER_BOND_SEED,
     RegisterVerifierArgs, VerifierBond, VerifierStatus,
 };
 use solana_program::{

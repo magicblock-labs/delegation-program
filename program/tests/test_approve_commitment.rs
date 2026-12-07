@@ -1,6 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::{
+    instruction::{
         approve_commitment, propose_commitment, register_operator,
         register_verifier, update_verifier_registry, write_state_buffer,
     },

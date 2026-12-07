@@ -1,6 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::init_delegation_cluster, pda::delegation_cluster_pda,
+    instruction::init_delegation_cluster, pda::delegation_cluster_pda,
     ChallengeConfig, InitDelegationClusterArgs,
 };
 use solana_program::{

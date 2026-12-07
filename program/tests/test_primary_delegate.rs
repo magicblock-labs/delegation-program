@@ -1,7 +1,7 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::{delegate, delegate_many},
+    instruction::{delegate, delegate_many},
     legacy::pda::{fees_vault_pda, DELEGATE_BUFFER_TAG},
     pda::{delegation_state_pda, surplus_vault_pda, DELEGATION_STATE_SEED},
     DelegationState, DlpV2Instruction, UndelegationRequester,
