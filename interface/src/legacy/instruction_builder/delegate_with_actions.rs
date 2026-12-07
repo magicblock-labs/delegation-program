@@ -35,7 +35,7 @@ pub fn delegate_with_actions(
         .expect("post-delegation actions encryption failed");
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: {
             let owner = owner.unwrap_or(system_program::id());
             let delegated_account_compat = delegated_account.compatize();

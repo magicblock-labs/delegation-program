@@ -49,7 +49,7 @@ pub fn call_handler_v2(
     accounts.extend(other_accounts);
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts,
         data: [
             DlpDiscriminator::CallHandlerV2.to_vec(),

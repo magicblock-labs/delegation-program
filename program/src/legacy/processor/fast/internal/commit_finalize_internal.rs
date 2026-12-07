@@ -43,7 +43,7 @@ pub(crate) fn process_commit_finalize_internal(
     args: CommitFinalizeInternalArgs,
 ) -> Result<(), ProgramError> {
     // check delegated_account is actually delegated to the DLP
-    require_owned_by!(args.delegated_account, &crate::fast::ID);
+    require_owned_by!(args.delegated_account, &crate::ID);
 
     require_signer!(args.validator);
 
@@ -53,7 +53,7 @@ pub(crate) fn process_commit_finalize_internal(
             pda::DELEGATION_RECORD_TAG,
             args.delegated_account.address().as_ref(),
             &[args.bumps.delegation_record],
-            crate::fast::ID.as_ref(),
+            crate::ID.as_ref(),
             PDA_MARKER
         ],
         true
@@ -65,7 +65,7 @@ pub(crate) fn process_commit_finalize_internal(
             pda::DELEGATION_METADATA_TAG,
             args.delegated_account.address().as_ref(),
             &[args.bumps.delegation_metadata],
-            crate::fast::ID.as_ref(),
+            crate::ID.as_ref(),
             PDA_MARKER
         ],
         true
@@ -77,7 +77,7 @@ pub(crate) fn process_commit_finalize_internal(
             pda::VALIDATOR_FEES_VAULT_TAG,
             args.validator.address().as_ref(),
             &[args.bumps.validator_fees_vault],
-            crate::fast::ID.as_ref(),
+            crate::ID.as_ref(),
             PDA_MARKER
         ],
         true

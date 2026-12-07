@@ -18,7 +18,7 @@ pub fn close_ephemeral_balance(payer: Pubkey, index: u8) -> Instruction {
     let ephemeral_balance_pda =
         ephemeral_balance_pda_from_payer(&payer_compat, index).modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new(ephemeral_balance_pda, false),

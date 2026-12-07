@@ -1,6 +1,5 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
-
-use crate::compat::Pubkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[fixed_offset_layout(buffer_offset = any)]
@@ -12,7 +11,7 @@ pub struct OperatorBond {
     pub bump: u8,
 
     /// Delegation cluster whose operator stake this account holds.
-    pub delegation_cluster: Pubkey,
+    pub delegation_cluster: Address,
 
     /// Slashable operator stake held in this account.
     /// CHECKPOINT: the staking asset is SOL or BLOCK?

@@ -76,7 +76,7 @@ pub fn process_resize_delegated_account(
     ] = require_n_accounts!(accounts, 5);
 
     require_signer!(current_validator);
-    require_owned_by!(delegated_account, &crate::fast::ID);
+    require_owned_by!(delegated_account, &crate::ID);
     require!(delegated_account.is_writable(), ProgramError::Immutable);
 
     let mut state = DelegationState::decode_mut(delegation_state)?;
@@ -89,7 +89,7 @@ pub fn process_resize_delegated_account(
             DELEGATION_STATE_SEED,
             delegated_account.address().as_ref(),
             &state_bump,
-            crate::fast::ID.as_ref(),
+            crate::ID.as_ref(),
             PDA_MARKER,
         ],
         false

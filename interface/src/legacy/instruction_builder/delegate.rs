@@ -77,7 +77,7 @@ fn build_delegate_instruction(
     data.extend_from_slice(&to_vec(&args).unwrap());
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new(delegated_account, true),

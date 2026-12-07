@@ -29,7 +29,7 @@ pub fn delegate_magic_fee_vault(
         validator_fees_vault_pda_from_validator(&validator_identity_compat);
     let magic_fee_vault =
         magic_fee_vault_pda_from_validator(&validator_identity_compat);
-    let dlp_id_compat = crate::id().compatize();
+    let dlp_id_compat = crate::legacy::id().compatize();
     let delegate_buffer =
         delegate_buffer_pda_from_delegated_account_and_owner_program(
             &magic_fee_vault,
@@ -41,7 +41,7 @@ pub fn delegate_magic_fee_vault(
         delegation_metadata_pda_from_delegated_account(&magic_fee_vault);
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new_readonly(validator_identity, true),
@@ -51,7 +51,7 @@ pub fn delegate_magic_fee_vault(
             AccountMeta::new(delegation_record.modernize(), false),
             AccountMeta::new(delegation_metadata.modernize(), false),
             AccountMeta::new_readonly(system_program::id(), false),
-            AccountMeta::new_readonly(crate::id().modernize(), false),
+            AccountMeta::new_readonly(crate::legacy::id().modernize(), false),
         ],
         data: DlpDiscriminator::DelegateMagicFeeVault.to_vec(),
     }

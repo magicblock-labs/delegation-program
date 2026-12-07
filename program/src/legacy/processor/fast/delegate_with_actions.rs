@@ -53,11 +53,7 @@ pub fn process_delegate_with_actions(
         remaining_accounts,
     ) = require_n_accounts_with_optionals!(accounts, 7);
 
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
 
     // Check that payer and delegated_account are signers, this ensures the instruction is being called from CPI
     require_signer(payer, "payer")?;
@@ -82,7 +78,7 @@ pub fn process_delegate_with_actions(
             pda::DELEGATION_RECORD_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         DelegationRecordCtx,
     )?;
@@ -94,7 +90,7 @@ pub fn process_delegate_with_actions(
             pda::DELEGATION_METADATA_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         DelegationMetadataCtx,
     )?;
@@ -154,7 +150,7 @@ pub fn process_delegate_with_actions(
     if !is_on_curve_fast(delegated_account.address()) {
         let program_id =
             if address_eq(owner_program.address(), &pinocchio_system::ID) {
-                &crate::fast::ID
+                &crate::ID
             } else {
                 owner_program.address()
             };
@@ -225,7 +221,7 @@ pub fn process_delegate_with_actions(
 
     create_pda(
         delegation_record_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::LegacyRent(
             DelegationRecord::size_with_discriminator() + action_data.len(),
         ),
@@ -272,7 +268,7 @@ pub fn process_delegate_with_actions(
     // Initialize the delegation metadata PDA
     create_pda(
         delegation_metadata_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::LegacyRent(delegation_metadata.serialized_size()),
         &[Signer::from(&[
             Seed::from(pda::DELEGATION_METADATA_TAG),

@@ -5,7 +5,6 @@ use solana_program::{
 use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
-    compat::{Compatize, Modernize},
     pda::{delegation_state_pda, state_buffer_pda, surplus_vault_pda},
     DlpV2Instruction, UndelegateArgs,
 };
@@ -42,16 +41,10 @@ pub fn undelegate(
         AccountMeta::new(current_validator, true),
         AccountMeta::new(delegated_account, false),
         AccountMeta::new_readonly(original_owner, false),
-        AccountMeta::new(
-            delegation_state_pda(&delegated_account.compatize()).modernize(),
-            false,
-        ),
+        AccountMeta::new(delegation_state_pda(&delegated_account), false),
         AccountMeta::new_readonly(delegation_cluster, false),
         AccountMeta::new(delegation_rent_payer, false),
-        AccountMeta::new(
-            surplus_vault_pda(&delegation_cluster.compatize()).modernize(),
-            false,
-        ),
+        AccountMeta::new(surplus_vault_pda(&delegation_cluster), false),
     ];
     match (state_buffer_commit_seq, state_buffer_rent_payer) {
         (None, None) => {}
@@ -59,11 +52,10 @@ pub fn undelegate(
             accounts.extend_from_slice(&[
                 AccountMeta::new(
                     state_buffer_pda(
-                        &delegated_account.compatize(),
+                        &delegated_account,
                         commit_seq,
-                        &current_validator.compatize(),
-                    )
-                    .modernize(),
+                        &current_validator,
+                    ),
                     false,
                 ),
                 AccountMeta::new(rent_payer, false),
@@ -73,7 +65,7 @@ pub fn undelegate(
     }
 
     Ok(Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts,
         data: [DlpV2Instruction::Undelegate.to_vec(), args.encode()?].concat(),
     })

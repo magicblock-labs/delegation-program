@@ -5,9 +5,10 @@ use solana_program::{
 use wheels::layout::Encodable;
 
 use crate::{
-    compat::{Compatize, Modernize},
-    legacy::pda::fees_vault_pda,
-    pda::{challenge_pda, pending_commitment_pda, state_buffer_pda},
+    pda::{
+        challenge_pda, pending_commitment_pda, protocol_fees_vault_pda,
+        state_buffer_pda,
+    },
     ChallengerRevealArgs, DlpV2Instruction,
 };
 
@@ -21,43 +22,27 @@ pub fn challenger_reveal(
     args: ChallengerRevealArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(challenger, true),
             AccountMeta::new(
-                challenge_pda(
-                    &account.compatize(),
-                    commit_seq,
-                    &challenger.compatize(),
-                )
-                .modernize(),
+                challenge_pda(&account, commit_seq, &challenger),
                 false,
             ),
             AccountMeta::new(
-                pending_commitment_pda(&account.compatize(), commit_seq)
-                    .modernize(),
+                pending_commitment_pda(&account, commit_seq),
                 false,
             ),
             AccountMeta::new_readonly(
-                state_buffer_pda(
-                    &account.compatize(),
-                    commit_seq,
-                    &operator.compatize(),
-                )
-                .modernize(),
+                state_buffer_pda(&account, commit_seq, &operator),
                 false,
             ),
             AccountMeta::new_readonly(
-                state_buffer_pda(
-                    &account.compatize(),
-                    commit_seq,
-                    &challenger.compatize(),
-                )
-                .modernize(),
+                state_buffer_pda(&account, commit_seq, &challenger),
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new(fees_vault_pda().modernize(), false),
+            AccountMeta::new(protocol_fees_vault_pda(), false),
         ],
         data: [
             DlpV2Instruction::ChallengerReveal.to_vec(),

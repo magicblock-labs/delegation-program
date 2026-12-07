@@ -4,7 +4,6 @@ use solana_program::{
 };
 
 use crate::{
-    compat::{Compatize, Modernize},
     pda::{pending_commitment_pda, verifier_bond_pda},
     DlpV2Instruction,
 };
@@ -17,20 +16,15 @@ pub fn approve_commitment(
     commit_seq: u32,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new_readonly(verifier, true),
             AccountMeta::new_readonly(
-                verifier_bond_pda(
-                    &delegation_cluster.compatize(),
-                    &verifier.compatize(),
-                )
-                .modernize(),
+                verifier_bond_pda(&delegation_cluster, &verifier),
                 false,
             ),
             AccountMeta::new(
-                pending_commitment_pda(&account.compatize(), commit_seq)
-                    .modernize(),
+                pending_commitment_pda(&account, commit_seq),
                 false,
             ),
         ],

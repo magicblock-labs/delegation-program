@@ -6,6 +6,8 @@ pub mod pda;
 pub mod pod_view;
 pub mod state;
 
+crate::compat::declare_id!("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
+
 pub use account_size_class::*;
 
 #[cfg(feature = "cpi")]

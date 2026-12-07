@@ -43,7 +43,7 @@ pub fn delegate_ephemeral_balance(
     data.extend_from_slice(&to_vec(&args).unwrap());
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new_readonly(pubkey, true),
@@ -52,7 +52,7 @@ pub fn delegate_ephemeral_balance(
             AccountMeta::new(delegation_record_pda.modernize(), false),
             AccountMeta::new(delegation_metadata_pda.modernize(), false),
             AccountMeta::new_readonly(system_program::id(), false),
-            AccountMeta::new_readonly(crate::id().modernize(), false),
+            AccountMeta::new_readonly(crate::legacy::id().modernize(), false),
         ],
         data,
     }

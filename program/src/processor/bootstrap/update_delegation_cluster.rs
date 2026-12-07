@@ -38,7 +38,7 @@ pub fn process_update_delegation_cluster(
     require_initialized_pda(
         delegation_cluster,
         &[DELEGATION_CLUSTER_SEED, current.cluster_id().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "delegation cluster",
     )?;

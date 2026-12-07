@@ -59,7 +59,7 @@ pub fn process_register_verifier(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster_state.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -96,14 +96,14 @@ pub fn process_register_verifier(
             delegation_cluster.address().as_ref(),
             verifier.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         StandardCtx::new("verifier bond"),
     )?;
 
     create_pda(
         verifier_bond,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(VerifierBond::DATA_LEN),
         &[Signer::from(&[
             Seed::from(VERIFIER_BOND_SEED),

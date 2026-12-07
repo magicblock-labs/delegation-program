@@ -6,6 +6,7 @@ use dpi::{
     PENDING_COMMITMENT_STATUS_ACTIVE,
 };
 use pinocchio::{
+    address::Address,
     error::ProgramError,
     sysvars::{clock::Clock, Sysvar},
     AccountView, ProgramResult,
@@ -37,11 +38,7 @@ pub fn process_approve_commitment(
     require_eq!(data.len(), 0, ProgramError::InvalidInstructionData);
     require_signer!(verifier);
 
-    require_owned_pda(
-        pending_commitment,
-        &crate::fast::ID,
-        "pending commitment",
-    )?;
+    require_owned_pda(pending_commitment, &crate::ID, "pending commitment")?;
     if !pending_commitment.is_writable() {
         return Err(ProgramError::Immutable);
     }
@@ -57,7 +54,7 @@ pub fn process_approve_commitment(
             pending_state.delegation_cluster().as_ref(),
             verifier.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "verifier bond",
     )?;
@@ -110,7 +107,7 @@ pub fn process_approve_commitment(
 
 fn validate_verifier_bond(
     verifier_bond: &dpi::VerifierBondView<'_>,
-    delegation_cluster: &dpi::compat::Pubkey,
+    delegation_cluster: &Address,
     verifier: &AccountView,
 ) -> ProgramResult {
     if verifier_bond.discriminator() != VerifierBond::DISCRIMINATOR {
@@ -157,7 +154,7 @@ fn validate_pending_commitment(
             pending_commitment.account_pubkey().as_ref(),
             &commit_seq_bytes,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "pending commitment",
     )?;

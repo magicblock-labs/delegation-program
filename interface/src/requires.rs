@@ -82,7 +82,7 @@ macro_rules! require_initialized_pda_fast {
             return Err(ProgramError::InvalidSeeds);
         }
 
-        wheels::require_owned_by!($info, &$crate::fast::ID);
+        wheels::require_owned_by!($info, &$crate::ID);
 
         if $is_writable && !$info.is_writable() {
             pinocchio_log::log!(
@@ -336,7 +336,7 @@ pub fn require_initialized_protocol_fees_vault(
     require_initialized_pda(
         fees_vault,
         &[b"fees-vault"],
-        &crate::fast::ID,
+        &crate::ID,
         is_writable,
         "protocol fees vault",
     )?;
@@ -366,7 +366,7 @@ pub fn require_initialized_validator_fees_vault(
     require_initialized_pda(
         validator_fees_vault,
         &[pda::VALIDATOR_FEES_VAULT_TAG, validator.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         is_writable,
         "validator fees vault",
     )?;
@@ -391,7 +391,7 @@ pub fn require_program_config(
     require_pda(
         program_config,
         &[pda::PROGRAM_CONFIG_TAG, program.as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         is_writable,
         "program config",
     )?;
@@ -414,7 +414,7 @@ pub fn require_initialized_delegation_record(
             pda::DELEGATION_RECORD_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         is_writable,
         "delegation record",
     )?;
@@ -434,7 +434,7 @@ pub fn require_initialized_delegation_metadata(
             pda::DELEGATION_METADATA_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         is_writable,
         "delegation metadata",
     )?;
@@ -451,7 +451,7 @@ pub fn require_initialized_commit_state(
     require_initialized_pda(
         commit_state,
         &[pda::COMMIT_STATE_TAG, delegated_account.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         is_writable,
         "commit state",
     )?;
@@ -468,7 +468,7 @@ pub fn require_initialized_commit_record(
     require_initialized_pda(
         commit_record,
         &[pda::COMMIT_RECORD_TAG, delegated_account.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         is_writable,
         "commit record",
     )?;

@@ -62,11 +62,7 @@ pub fn process_request_undelegation(
     require_signer(payer, "payer")?;
 
     require_signer(delegated_account, "delegated account")?;
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
 
     require!(
         !is_on_curve_fast(delegated_account.address()),
@@ -123,14 +119,14 @@ pub fn process_request_undelegation(
         let request_bump = require_uninitialized_pda(
             undelegation_request_account,
             request_seeds,
-            &crate::fast::ID,
+            &crate::ID,
             true,
             UndelegationRequestCtx,
         )?;
 
         create_pda(
             undelegation_request_account,
-            &crate::fast::ID,
+            &crate::ID,
             AccountSpace::CurrentRent(
                 UndelegationRequest::size_with_discriminator(),
             ),

@@ -19,6 +19,7 @@ use dpi::{
     RESOLVED_STATE_SOURCE_OPERATOR_COMMITMENT,
 };
 use pinocchio::{
+    address::Address,
     error::ProgramError,
     sysvars::{clock::Clock, rent::Rent, Sysvar},
     AccountView, ProgramResult,
@@ -85,18 +86,10 @@ pub fn process_finalize_commitment(
         return Err(ProgramError::Immutable);
     }
 
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
-    require_owned_pda(
-        pending_commitment,
-        &crate::fast::ID,
-        "pending commitment",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
+    require_owned_pda(pending_commitment, &crate::ID, "pending commitment")?;
     if let Some(challenge) = challenge {
-        require_owned_pda(challenge, &crate::fast::ID, "challenge")?;
+        require_owned_pda(challenge, &crate::ID, "challenge")?;
     }
 
     let pending_data = pending_commitment.try_borrow()?;
@@ -207,7 +200,7 @@ pub fn process_finalize_commitment(
             &commit_seq_bytes,
             state_authority.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "state buffer",
     )?;
@@ -288,7 +281,7 @@ fn validate_pending_commitment(
             pending.account_pubkey().as_ref(),
             &commit_seq_bytes,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "pending commitment",
     )?;
@@ -354,7 +347,7 @@ fn validate_delegation_cluster(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -374,7 +367,7 @@ fn validate_delegation_cluster(
 fn validate_delegation_record(
     delegation_record: &AccountView,
     delegation_cluster: &AccountView,
-    expected_owner: &dpi::compat::Pubkey,
+    expected_owner: &Address,
 ) -> Result<u64, ProgramError> {
     let delegation_record_data = delegation_record.try_borrow()?;
     let delegation_record_state =
@@ -507,7 +500,7 @@ fn settle_lamports(
 
 struct SelectedState<'a> {
     lamports: u64,
-    owner: &'a dpi::compat::Pubkey,
+    owner: &'a Address,
     data_hash: &'a [u8; 32],
 }
 
@@ -550,7 +543,7 @@ fn validate_challenge(
             &commit_seq_bytes,
             challenge.challenger_identity().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "challenge",
     )?;

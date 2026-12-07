@@ -54,7 +54,7 @@ pub fn commit_diff_from_buffer(
         program_config_from_program_id(&delegated_account_owner_compat)
             .modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(validator, true),
             AccountMeta::new_readonly(delegated_account, false),

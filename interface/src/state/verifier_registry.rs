@@ -1,6 +1,5 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
-
-use crate::compat::Pubkey;
 
 /// PDA: `["verifier-registry", delegation_cluster]`.
 /// Created by `InitDelegationCluster`; updated by `UpdateVerifierRegistry`.
@@ -15,7 +14,7 @@ pub struct VerifierRegistry {
     pub bump: u8,
 
     /// Delegation cluster whose verifiers this registry contains.
-    pub delegation_cluster: Pubkey,
+    pub delegation_cluster: Address,
 
     /// Round-robin start cursor used by the next commitment selection.
     pub next_selection_index: u64,
@@ -29,7 +28,7 @@ pub struct VerifierRegistry {
 #[fixed_offset_layout(buffer_offset = any)]
 pub struct VerifierRegistryEntry {
     /// Verifier identity selectable by DLP.
-    pub verifier_identity: Pubkey,
+    pub verifier_identity: Address,
 
     /// Bonded stake recorded when this entry was last updated.
     /// Future bond-changing instructions must keep this value synchronized.

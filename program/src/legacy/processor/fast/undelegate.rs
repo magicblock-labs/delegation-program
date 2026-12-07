@@ -121,11 +121,7 @@ pub fn process_undelegate(
 
     // Check accounts
     require_signer(validator, "validator")?;
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
     require_initialized_delegation_record(
         delegated_account,
         delegation_record_account,
@@ -147,14 +143,14 @@ pub fn process_undelegate(
     require_uninitialized_pda(
         commit_state_account,
         &[pda::COMMIT_STATE_TAG, delegated_account.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         CommitStateAccountCtx,
     )?;
     require_uninitialized_pda(
         commit_record_account,
         &[pda::COMMIT_RECORD_TAG, delegated_account.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         CommitRecordCtx,
     )?;
@@ -253,14 +249,14 @@ pub fn process_undelegate(
             pda::UNDELEGATE_BUFFER_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         UndelegateBufferCtx,
     )?;
 
     create_pda(
         undelegate_buffer_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(delegated_account.data_len()),
         &[Signer::from(&seeds!(
             pda::UNDELEGATE_BUFFER_TAG,
@@ -317,7 +313,7 @@ fn require_valid_undelegation_request(
             pda::UNDELEGATION_REQUEST_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "undelegation request",
     )?;

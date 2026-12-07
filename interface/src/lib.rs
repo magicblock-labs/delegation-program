@@ -36,10 +36,4 @@ pub mod encryption;
 #[cfg(feature = "encryption")]
 pub use decrypt::*;
 
-compat::declare_id!("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");
-
-pub mod fast {
-    pinocchio::address::declare_id!(
-        "DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh"
-    );
-}
+solana_address::declare_id!("DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh");

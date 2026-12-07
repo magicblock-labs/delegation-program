@@ -33,7 +33,7 @@ pub fn delegate_with_actions(
         .collect();
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
 
         accounts: {
             let owner =

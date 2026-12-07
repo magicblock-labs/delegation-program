@@ -33,17 +33,17 @@ pub fn commit_finalize(
 ) -> (Instruction, CommitPDAs) {
     let delegation_record = Pubkey::find_program_address(
         delegation_record_seeds_from_delegated_account!(delegated_account),
-        &crate::id().modernize(),
+        &crate::legacy::id().modernize(),
     );
 
     let delegation_metadata = Pubkey::find_program_address(
         delegation_metadata_seeds_from_delegated_account!(delegated_account),
-        &crate::id().modernize(),
+        &crate::legacy::id().modernize(),
     );
 
     let validator_fees_vault = Pubkey::find_program_address(
         validator_fees_vault_seeds_from_validator!(validator),
-        &crate::id().modernize(),
+        &crate::legacy::id().modernize(),
     );
 
     // save the bumps in the args
@@ -55,7 +55,7 @@ pub fn commit_finalize(
 
     (
         Instruction {
-            program_id: crate::id().modernize(),
+            program_id: crate::legacy::id().modernize(),
             accounts: vec![
                 AccountMeta::new(validator, true),
                 AccountMeta::new(delegated_account, false),

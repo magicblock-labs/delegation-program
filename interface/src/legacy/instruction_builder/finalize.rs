@@ -41,7 +41,7 @@ pub fn finalize(validator: Pubkey, delegated_account: Pubkey) -> Instruction {
     let validator_fees_vault_pda =
         validator_fees_vault_pda_from_validator(&validator_compat).modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(validator, true),
             AccountMeta::new(delegated_account, false),

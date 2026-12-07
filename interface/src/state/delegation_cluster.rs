@@ -1,13 +1,12 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
-
-use crate::compat::Pubkey;
 
 /// Challenge-only policy for a delegation cluster.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[fixed_offset_layout(buffer_offset = any)]
 pub struct ChallengeConfig {
     /// Multisig-controlled signer allowed to resolve disputes.
-    pub resolver: Pubkey,
+    pub resolver: Address,
 
     /// Minimum stake required for an operator to register and stay active.
     pub min_operator_bond: u64,
@@ -61,25 +60,25 @@ pub struct DelegationCluster {
     pub bump: u8,
 
     /// Stable identifier used to derive this cluster account.
-    pub cluster_id: Pubkey,
+    pub cluster_id: Address,
 
     /// Signer allowed to update cluster policy and bootstrap state.
-    pub config_authority: Pubkey,
+    pub config_authority: Address,
 
     /// Signer allowed to replace the current validator.
-    pub validator_rotation_authority: Pubkey,
+    pub validator_rotation_authority: Address,
 
     /// Validator currently authorized to act for this cluster.
-    pub current_validator: Pubkey,
+    pub current_validator: Address,
 
     /// Emergency stop for new commitments and other non-exit activity.
     pub paused: bool,
 
     /// Vault receiving protocol fees, penalties, or slashed funds.
-    pub protocol_fee_vault: Pubkey,
+    pub protocol_fee_vault: Address,
 
     /// Canonical vault holding pooled delegated-account liquidity for this cluster.
-    pub surplus_vault: Pubkey,
+    pub surplus_vault: Address,
 
     /// `None` selects direct finalization; `Some` enables fraud proofs.
     #[flexible]

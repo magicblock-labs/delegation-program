@@ -1,6 +1,5 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
-
-use crate::compat::Pubkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[fixed_offset_layout(buffer_offset = any)]
@@ -12,10 +11,10 @@ pub struct VerifierBond {
     pub bump: u8,
 
     /// Delegation cluster in which this verifier is registered.
-    pub delegation_cluster: Pubkey,
+    pub delegation_cluster: Address,
 
     /// Verifier identity allowed to approve commitments through this bond.
-    pub verifier_identity: Pubkey,
+    pub verifier_identity: Address,
 
     /// Slashable verifier stake held in this account.
     /// CHECKPOINT: the staking asset is SOL or BLOCK?

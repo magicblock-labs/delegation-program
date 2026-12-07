@@ -67,7 +67,7 @@ pub fn process_undelegate(
     let args = unsafe { UndelegateArgs::decode_unchecked(data) };
     require_signer!(current_validator);
     require!(current_validator.is_writable(), ProgramError::Immutable);
-    require_owned_by!(delegated_account, &crate::fast::ID);
+    require_owned_by!(delegated_account, &crate::ID);
     require!(delegated_account.is_writable(), ProgramError::Immutable);
     require!(delegation_rent_payer.is_writable(), ProgramError::Immutable);
     let state_buffer_commit_seq = args.state_buffer_commit_seq();
@@ -115,7 +115,7 @@ pub fn process_undelegate(
                 DELEGATION_STATE_SEED,
                 delegated_account.address().as_ref(),
                 &state_bump_seed,
-                crate::fast::ID.as_ref(),
+                crate::ID.as_ref(),
                 PDA_MARKER,
             ])
             .to_bytes();
@@ -129,7 +129,7 @@ pub fn process_undelegate(
                 ProgramError::InvalidSeeds
             );
         }
-        require_owned_by!(delegation_state, &crate::fast::ID);
+        require_owned_by!(delegation_state, &crate::ID);
         require!(delegation_state.is_writable(), ProgramError::Immutable);
         // SAFETY: The authenticated PDA's fixed namespace proves the account
         // type and delegated-account binding. Delegate initializes the complete
@@ -244,7 +244,7 @@ fn validate_undelegation_state_buffer(
     rent_payer: &AccountView,
     commit_seq: u32,
 ) -> ProgramResult {
-    require_owned_by!(state_buffer, &crate::fast::ID);
+    require_owned_by!(state_buffer, &crate::ID);
     require!(state_buffer.is_writable(), ProgramError::Immutable);
 
     let state_buffer_data = state_buffer.try_borrow()?;
@@ -259,7 +259,7 @@ fn validate_undelegation_state_buffer(
             &commit_seq_bytes,
             current_validator.address().as_ref(),
             &state_buffer_bump,
-            crate::fast::ID.as_ref(),
+            crate::ID.as_ref(),
             PDA_MARKER,
         ],
         true

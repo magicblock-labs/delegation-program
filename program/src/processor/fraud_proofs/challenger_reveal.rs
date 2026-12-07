@@ -16,6 +16,7 @@ use dpi::{
     PENDING_COMMITMENT_STATUS_AWAITING_DISPUTE_RESOLUTION,
 };
 use pinocchio::{
+    address::Address,
     error::ProgramError,
     sysvars::{clock::Clock, Sysvar},
     AccountView, ProgramResult,
@@ -63,12 +64,8 @@ pub fn process_challenger_reveal(
         return Err(ProgramError::Immutable);
     }
 
-    require_owned_pda(challenge, &crate::fast::ID, "challenge")?;
-    require_owned_pda(
-        pending_commitment,
-        &crate::fast::ID,
-        "pending commitment",
-    )?;
+    require_owned_pda(challenge, &crate::ID, "challenge")?;
+    require_owned_pda(pending_commitment, &crate::ID, "pending commitment")?;
 
     let pending_data = pending_commitment.try_borrow()?;
     let pending = PendingCommitment::decode(pending_data.as_ref())?;
@@ -198,7 +195,7 @@ fn validate_delegation_cluster(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -237,7 +234,7 @@ fn validate_pending_commitment(
             pending.account_pubkey().as_ref(),
             &commit_seq_bytes,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "pending commitment",
     )?;
@@ -285,7 +282,7 @@ fn validate_challenge(
             &commit_seq_bytes,
             challenger.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "challenge",
     )?;
@@ -326,8 +323,8 @@ fn validate_challenge(
 
 fn validate_state_buffer(
     state_buffer: &AccountView,
-    authority: &dpi::compat::Pubkey,
-    account_pubkey: &dpi::compat::Pubkey,
+    authority: &Address,
+    account_pubkey: &Address,
     commit_seq: u32,
     expected_data_hash: &[u8; 32],
 ) -> ProgramResult {
@@ -340,7 +337,7 @@ fn validate_state_buffer(
             &commit_seq_bytes,
             authority.as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "state buffer",
     )?;
@@ -417,7 +414,7 @@ fn move_lamports(
 
 fn account_state_hash(
     lamports: u64,
-    owner: &dpi::compat::Pubkey,
+    owner: &Address,
     data_hash: &[u8; 32],
 ) -> [u8; 32] {
     solana_sha256_hasher::hashv(&[

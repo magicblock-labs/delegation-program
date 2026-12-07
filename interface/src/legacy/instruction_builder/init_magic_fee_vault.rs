@@ -29,7 +29,7 @@ pub fn init_magic_fee_vault(
         magic_fee_vault_pda_from_validator(&validator_identity_compat)
             .modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new_readonly(validator_identity, true),

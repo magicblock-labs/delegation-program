@@ -71,11 +71,7 @@ pub fn process_propose_commitment(
     let args = ProposeCommitmentArgs::decode(data)?;
 
     require_signer!(current_validator);
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
 
     let delegation_cluster_data = delegation_cluster.try_borrow()?;
     let delegation_cluster_state =
@@ -86,7 +82,7 @@ pub fn process_propose_commitment(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster_state.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -98,7 +94,7 @@ pub fn process_propose_commitment(
     require_initialized_pda(
         operator_bond,
         &[OPERATOR_BOND_SEED, delegation_cluster.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "operator bond",
     )?;
@@ -111,7 +107,7 @@ pub fn process_propose_commitment(
             &commit_seq_bytes,
             current_validator.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "state buffer",
     )?;
@@ -131,7 +127,7 @@ pub fn process_propose_commitment(
             VERIFIER_REGISTRY_SEED,
             delegation_cluster.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "verifier registry",
     )?;
@@ -295,14 +291,14 @@ pub fn process_propose_commitment(
             delegated_account.address().as_ref(),
             &commit_seq_bytes,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         StandardCtx::new("pending commitment"),
     )?;
 
     create_pda(
         pending_commitment,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(pending_commitment_state.encoded_len()?),
         &[Signer::from(&[
             Seed::from(PENDING_COMMITMENT_SEED),
@@ -455,7 +451,7 @@ fn select_verifiers_round_robin(
 
 fn account_state_hash(
     lamports: u64,
-    owner: &dpi::compat::Pubkey,
+    owner: &Address,
     data_hash: &[u8; 32],
 ) -> [u8; 32] {
     solana_sha256_hasher::hashv(&[

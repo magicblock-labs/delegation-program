@@ -120,7 +120,7 @@ macro_rules! magic_fee_vault_seeds_from_validator {
 pub fn magic_fee_vault_pda_from_validator(validator: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(
         magic_fee_vault_seeds_from_validator!(validator),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -142,7 +142,7 @@ pub fn delegation_record_pda_from_delegated_account(
 ) -> Pubkey {
     Pubkey::find_program_address(
         delegation_record_seeds_from_delegated_account!(delegated_account),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -152,7 +152,7 @@ pub fn delegation_metadata_pda_from_delegated_account(
 ) -> Pubkey {
     Pubkey::find_program_address(
         delegation_metadata_seeds_from_delegated_account!(delegated_account),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -162,7 +162,7 @@ pub fn commit_state_pda_from_delegated_account(
 ) -> Pubkey {
     Pubkey::find_program_address(
         commit_state_seeds_from_delegated_account!(delegated_account),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -172,7 +172,7 @@ pub fn commit_record_pda_from_delegated_account(
 ) -> Pubkey {
     Pubkey::find_program_address(
         commit_record_seeds_from_delegated_account!(delegated_account),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -193,7 +193,7 @@ pub fn undelegate_buffer_pda_from_delegated_account(
 ) -> Pubkey {
     Pubkey::find_program_address(
         undelegate_buffer_seeds_from_delegated_account!(delegated_account),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -203,19 +203,19 @@ pub fn undelegation_request_pda_from_delegated_account(
 ) -> Pubkey {
     Pubkey::find_program_address(
         undelegation_request_seeds_from_delegated_account!(delegated_account),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
 
 pub fn fees_vault_pda() -> Pubkey {
-    Pubkey::find_program_address(fees_vault_seeds!(), &crate::id()).0
+    Pubkey::find_program_address(fees_vault_seeds!(), &crate::legacy::id()).0
 }
 
 pub fn validator_fees_vault_pda_from_validator(validator: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(
         validator_fees_vault_seeds_from_validator!(validator),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -223,7 +223,7 @@ pub fn validator_fees_vault_pda_from_validator(validator: &Pubkey) -> Pubkey {
 pub fn program_config_from_program_id(program_id: &Pubkey) -> Pubkey {
     Pubkey::find_program_address(
         program_config_seeds_from_program_id!(program_id),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }
@@ -231,7 +231,7 @@ pub fn program_config_from_program_id(program_id: &Pubkey) -> Pubkey {
 pub fn ephemeral_balance_pda_from_payer(payer: &Pubkey, index: u8) -> Pubkey {
     Pubkey::find_program_address(
         ephemeral_balance_seeds_from_payer!(payer, index),
-        &crate::id(),
+        &crate::legacy::id(),
     )
     .0
 }

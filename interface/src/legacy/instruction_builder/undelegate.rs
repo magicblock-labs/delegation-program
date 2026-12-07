@@ -117,7 +117,7 @@ fn build_undelegate(
     }
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts,
         data: DlpDiscriminator::Undelegate.to_vec(),
     }

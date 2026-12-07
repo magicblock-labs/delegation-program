@@ -63,7 +63,7 @@ pub fn process_write_state_buffer(
 
     require_signer!(payer);
     require_signer!(authority);
-    require_owned_by!(delegated_account, &crate::fast::ID);
+    require_owned_by!(delegated_account, &crate::ID);
 
     let args = WriteStateBufferArgs::decode(data)?;
     let (offset, write_end) = validate_args(&args)?;
@@ -82,7 +82,7 @@ pub fn process_write_state_buffer(
         let state_buffer_bump = require_uninitialized_pda(
             state_buffer,
             &state_buffer_seeds,
-            &crate::fast::ID,
+            &crate::ID,
             true,
             StandardCtx::new("state buffer"),
         )?;
@@ -108,7 +108,7 @@ pub fn process_write_state_buffer(
 
         create_pda_with_rent_exempt_lamports(
             state_buffer,
-            &crate::fast::ID,
+            &crate::ID,
             initial_len,
             rent_exempt_lamports,
             &[Signer::from(&[
@@ -139,7 +139,7 @@ pub fn process_write_state_buffer(
         require_initialized_pda(
             state_buffer,
             &state_buffer_seeds,
-            &crate::fast::ID,
+            &crate::ID,
             true,
             "state buffer",
         )?;

@@ -71,11 +71,7 @@ pub fn process_undelegate_with_rollback_after_timeout(
         require_n_accounts!(accounts, 9);
 
     require_signer(delegated_account, "delegated account")?;
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
 
     let request =
         load_valid_request(delegated_account, undelegation_request_account)?;
@@ -159,7 +155,7 @@ fn load_valid_request(
             pda::UNDELEGATION_REQUEST_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "undelegation request",
     )?;
@@ -181,14 +177,14 @@ fn cleanup_pending_commit(
     require_pda(
         commit_state_account,
         &[pda::COMMIT_STATE_TAG, delegated_account.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "commit state",
     )?;
     require_pda(
         commit_record_account,
         &[pda::COMMIT_RECORD_TAG, delegated_account.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "commit record",
     )?;

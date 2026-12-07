@@ -55,11 +55,7 @@ pub fn process_raise_challenge(
     if !challenger.is_writable() {
         return Err(ProgramError::Immutable);
     }
-    require_owned_pda(
-        pending_commitment,
-        &crate::fast::ID,
-        "pending commitment",
-    )?;
+    require_owned_pda(pending_commitment, &crate::ID, "pending commitment")?;
 
     let pending_data = pending_commitment.try_borrow()?;
     let pending_state = PendingCommitment::decode(pending_data.as_ref())?;
@@ -90,7 +86,7 @@ pub fn process_raise_challenge(
             &commit_seq_bytes,
             challenger.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         StandardCtx::new("challenge"),
     )?;
@@ -123,7 +119,7 @@ pub fn process_raise_challenge(
 
     create_pda(
         challenge,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(Challenge::DATA_LEN),
         &[Signer::from(&[
             Seed::from(CHALLENGE_SEED),
@@ -167,7 +163,7 @@ fn validate_delegation_cluster(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -202,7 +198,7 @@ fn validate_pending_commitment(
             pending_commitment.account_pubkey().as_ref(),
             &commit_seq_bytes,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "pending commitment",
     )?;

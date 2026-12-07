@@ -33,7 +33,7 @@ pub fn whitelist_validator_for_program(
     let program_config_pda =
         program_config_from_program_id(&program_compat).modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(authority, true),
             AccountMeta::new_readonly(validator_identity, false),

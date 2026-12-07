@@ -5,11 +5,7 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{
-    compat::{Compatize, Modernize},
-    pda::state_buffer_pda,
-    DlpV2Instruction, WriteStateBufferArgs,
-};
+use crate::{pda::state_buffer_pda, DlpV2Instruction, WriteStateBufferArgs};
 
 /// Builds one chunk write to a DLP-owned state buffer.
 ///
@@ -40,17 +36,12 @@ pub fn write_state_buffer(
     args: WriteStateBufferArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new_readonly(authority, true),
             AccountMeta::new(
-                state_buffer_pda(
-                    &account.compatize(),
-                    args.commit_seq,
-                    &authority.compatize(),
-                )
-                .modernize(),
+                state_buffer_pda(&account, args.commit_seq, &authority),
                 false,
             ),
             AccountMeta::new_readonly(account, false),
