@@ -16,7 +16,7 @@ use wheels::layout::Decodable;
 
 mod fixtures;
 
-use crate::fixtures::v2::{
+use crate::fixtures::cluster::{
     challenge_cluster_args, initialize_delegation_cluster,
     setup_program_test_env,
 };

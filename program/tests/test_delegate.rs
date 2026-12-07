@@ -31,12 +31,14 @@ use wheels::layout::Decodable;
 #[allow(dead_code)]
 mod fixtures;
 
-use crate::fixtures::v2::{direct_cluster_args, initialize_delegation_cluster};
+use crate::fixtures::cluster::{
+    direct_cluster_args, initialize_delegation_cluster,
+};
 
 const OWNER_PROGRAM_ID: Pubkey =
     solana_sdk::pubkey!("4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4EVRtnYHk");
-const DELEGATED_ACCOUNT_SEED: &[u8] = b"primary-delegated";
-const SECOND_DELEGATED_ACCOUNT_SEED: &[u8] = b"secondary-delegated";
+const DELEGATED_ACCOUNT_SEED: &[u8] = b"first-delegated";
+const SECOND_DELEGATED_ACCOUNT_SEED: &[u8] = b"second-delegated";
 const DELEGATE_BUFFER_DATA: &[u8] = b"delegate buffer data";
 const SECOND_DELEGATE_BUFFER_DATA: &[u8] = b"another buffer value";
 const DELEGATED_ACCOUNT_SURPLUS: u64 = 1_000;
@@ -561,7 +563,7 @@ async fn setup_delegate_test() -> DelegateTestContext {
     program_test.add_program("delegation_program", dpi::ID, None);
     program_test.prefer_bpf(false);
     program_test.add_program(
-        "primary-delegate-owner",
+        "delegate-owner",
         OWNER_PROGRAM_ID,
         processor!(owner_program_processor),
     );
@@ -735,32 +737,31 @@ fn owner_program_processor(
         data: data.to_vec(),
     };
 
-    let primary_bump =
+    let first_bump =
         [
             Pubkey::find_program_address(&[DELEGATED_ACCOUNT_SEED], program_id)
                 .1,
         ];
-    let secondary_bump = [Pubkey::find_program_address(
+    let second_bump = [Pubkey::find_program_address(
         &[SECOND_DELEGATED_ACCOUNT_SEED],
         program_id,
     )
     .1];
-    let primary_signer = [DELEGATED_ACCOUNT_SEED, primary_bump.as_slice()];
-    let secondary_signer =
-        [SECOND_DELEGATED_ACCOUNT_SEED, secondary_bump.as_slice()];
-    let primary_account =
-        Pubkey::create_program_address(&primary_signer, program_id)?;
-    let secondary_account =
-        Pubkey::create_program_address(&secondary_signer, program_id)?;
+    let first_signer = [DELEGATED_ACCOUNT_SEED, first_bump.as_slice()];
+    let second_signer = [SECOND_DELEGATED_ACCOUNT_SEED, second_bump.as_slice()];
+    let first_account =
+        Pubkey::create_program_address(&first_signer, program_id)?;
+    let second_account =
+        Pubkey::create_program_address(&second_signer, program_id)?;
     let mut signers: Vec<&[&[u8]]> = Vec::new();
     for account_triplet in account_triplets.chunks(3) {
         let Some(delegated_account) = account_triplet.first() else {
             continue;
         };
-        if delegated_account.key == &primary_account {
-            signers.push(&primary_signer);
-        } else if delegated_account.key == &secondary_account {
-            signers.push(&secondary_signer);
+        if delegated_account.key == &first_account {
+            signers.push(&first_signer);
+        } else if delegated_account.key == &second_account {
+            signers.push(&second_signer);
         } else {
             return Err(ProgramError::InvalidSeeds);
         }

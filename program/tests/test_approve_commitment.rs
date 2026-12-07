@@ -30,9 +30,11 @@ use wheels::layout::Decodable;
 mod fixtures;
 
 use crate::fixtures::{
+    cluster::{
+        challenge_cluster_args, initialize_delegation_cluster_with_identity,
+    },
     create_delegation_metadata_data_with_commit_id,
     create_delegation_record_data,
-    v2::{challenge_cluster_args, initialize_delegation_cluster_with_identity},
 };
 
 #[tokio::test]
