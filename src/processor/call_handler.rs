@@ -7,7 +7,7 @@ use crate::{
     error::{INVALID_ESCROW_OWNER, INVALID_ESCROW_PDA},
     processor::utils::loaders::{
         load_initialized_validator_fees_vault, load_owned_pda, load_pda,
-        load_signer,
+        load_signer, load_uninitialized_account,
     },
     solana_program::{
         account_info::AccountInfo,
@@ -123,5 +123,7 @@ pub fn process_call_handler(
         &handler_instruction,
         &handler_accounts,
         &[&escrow_signer_seeds],
-    )
+    )?;
+
+    load_uninitialized_account(escrow_account, true, "escrow")
 }
