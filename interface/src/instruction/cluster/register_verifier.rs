@@ -5,7 +5,7 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{pda::verifier_bond_pda, DlpInstruction, RegisterVerifierArgs};
+use crate::{pda::verifier_bond_pda, RegisterVerifierArgs};
 
 /// Builds the instruction that registers one verifier for approvals.
 pub fn register_verifier(
@@ -27,7 +27,7 @@ pub fn register_verifier(
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            DlpInstruction::RegisterVerifier.to_vec(),
+            dpi::Instruction::RegisterVerifier.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

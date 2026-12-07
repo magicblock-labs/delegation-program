@@ -1,3 +1,5 @@
+extern crate self as dpi;
+
 pub use ::solana_program;
 
 pub mod args;
@@ -17,7 +19,7 @@ pub mod state;
 
 pub use args::*;
 pub use consts::*;
-pub use instruction::DlpInstruction;
+pub use instruction::Instruction;
 pub use pda::*;
 pub use state::*;
 

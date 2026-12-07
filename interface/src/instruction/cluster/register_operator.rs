@@ -5,7 +5,7 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{pda::operator_bond_pda, DlpInstruction, RegisterOperatorArgs};
+use crate::{pda::operator_bond_pda, RegisterOperatorArgs};
 
 /// Builds the instruction that registers one operator for commitments.
 pub fn register_operator(
@@ -24,7 +24,7 @@ pub fn register_operator(
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            DlpInstruction::RegisterOperator.to_vec(),
+            dpi::Instruction::RegisterOperator.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

@@ -10,7 +10,7 @@ pub use buffer::*;
 pub use cluster::*;
 pub use delegation::*;
 pub use direct::*;
-use dpi::DlpInstruction;
+use dpi::Instruction;
 pub use fraud_proofs::*;
 use pinocchio::{AccountView, ProgramResult};
 
@@ -18,58 +18,52 @@ use pinocchio::{AccountView, ProgramResult};
 pub fn process_instruction(
     accounts: &[AccountView],
     data: &[u8],
-    ix: DlpInstruction,
+    ix: Instruction,
 ) -> ProgramResult {
     // pinocchio_log::log!("fast_process_instruction: {}", ix.name());
     match ix {
-        DlpInstruction::InitDelegationCluster => {
+        Instruction::InitDelegationCluster => {
             process_init_delegation_cluster(accounts, data)
         }
-        DlpInstruction::RegisterOperator => {
+        Instruction::RegisterOperator => {
             process_register_operator(accounts, data)
         }
-        DlpInstruction::RegisterVerifier => {
+        Instruction::RegisterVerifier => {
             process_register_verifier(accounts, data)
         }
-        DlpInstruction::UpdateVerifierRegistry => {
+        Instruction::UpdateVerifierRegistry => {
             process_update_verifier_registry(accounts, data)
         }
-        DlpInstruction::UpdateDelegationCluster => {
+        Instruction::UpdateDelegationCluster => {
             process_update_delegation_cluster(accounts, data)
         }
-        DlpInstruction::ProposeCommitment => {
+        Instruction::ProposeCommitment => {
             process_propose_commitment(accounts, data)
         }
-        DlpInstruction::ApproveCommitment => {
+        Instruction::ApproveCommitment => {
             process_approve_commitment(accounts, data)
         }
-        DlpInstruction::WriteStateBuffer => {
+        Instruction::WriteStateBuffer => {
             process_write_state_buffer(accounts, data)
         }
-        DlpInstruction::FinalizeCommitment => {
+        Instruction::FinalizeCommitment => {
             process_finalize_commitment(accounts, data)
         }
-        DlpInstruction::RaiseChallenge => {
-            process_raise_challenge(accounts, data)
-        }
-        DlpInstruction::ChallengerReveal => {
+        Instruction::RaiseChallenge => process_raise_challenge(accounts, data),
+        Instruction::ChallengerReveal => {
             process_challenger_reveal(accounts, data)
         }
-        DlpInstruction::ResolveDispute => {
-            process_resolve_dispute(accounts, data)
-        }
-        DlpInstruction::Delegate => process_delegate(accounts, data),
-        DlpInstruction::CommitFinalize => {
-            process_commit_finalize(accounts, data)
-        }
-        DlpInstruction::CommitFinalizeFromBuffer => {
+        Instruction::ResolveDispute => process_resolve_dispute(accounts, data),
+        Instruction::Delegate => process_delegate(accounts, data),
+        Instruction::CommitFinalize => process_commit_finalize(accounts, data),
+        Instruction::CommitFinalizeFromBuffer => {
             process_commit_finalize_from_buffer(accounts, data)
         }
-        DlpInstruction::ResizeDelegatedAccount => {
+        Instruction::ResizeDelegatedAccount => {
             process_resize_delegated_account(accounts, data)
         }
-        DlpInstruction::Undelegate => process_undelegate(accounts, data),
-        DlpInstruction::CloseStateBuffer => {
+        Instruction::Undelegate => process_undelegate(accounts, data),
+        Instruction::CloseStateBuffer => {
             process_close_state_buffer(accounts, data)
         }
     }

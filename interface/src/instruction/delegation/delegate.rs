@@ -8,7 +8,6 @@ use wheels::DataLayoutError;
 use crate::{
     legacy::pda::DELEGATE_BUFFER_TAG,
     pda::{delegation_state_pda, protocol_fees_vault_pda, surplus_vault_pda},
-    DlpInstruction,
 };
 
 /// Builds an instruction that delegates one account to a cluster.
@@ -73,6 +72,6 @@ pub fn delegate_many(
     Ok(Instruction {
         program_id: crate::ID,
         accounts,
-        data: DlpInstruction::Delegate.to_vec(),
+        data: dpi::Instruction::Delegate.to_vec(),
     })
 }

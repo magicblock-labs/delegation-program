@@ -1,7 +1,7 @@
 use solana_program::entrypoint;
 
 use crate::{
-    dpi::DlpInstruction, error::DlpError, fast_process_instruction, processor,
+    dpi::Instruction, error::DlpError, fast_process_instruction, processor,
     slow_process_instruction,
 };
 
@@ -24,7 +24,7 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
     let accounts = core::slice::from_raw_parts(accounts.as_ptr() as _, count);
 
     if let Some((&tag, instruction_data)) = data.split_first() {
-        if tag == DlpInstruction::CommitFinalize as u8 {
+        if tag == Instruction::CommitFinalize as u8 {
             return match processor::process_commit_finalize(
                 accounts,
                 instruction_data,
@@ -34,7 +34,7 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
             };
         }
 
-        if tag == DlpInstruction::CommitFinalizeFromBuffer as u8 {
+        if tag == Instruction::CommitFinalizeFromBuffer as u8 {
             return match processor::process_commit_finalize_from_buffer(
                 accounts,
                 instruction_data,

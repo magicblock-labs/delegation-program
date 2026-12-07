@@ -7,7 +7,7 @@ use wheels::layout::Encodable;
 
 use crate::{
     pda::{challenge_pda, pending_commitment_pda},
-    DlpInstruction, RaiseChallengeArgs,
+    RaiseChallengeArgs,
 };
 
 /// Builds the instruction that raises a hash-only challenge.
@@ -34,7 +34,7 @@ pub fn raise_challenge(
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            DlpInstruction::RaiseChallenge.to_vec(),
+            dpi::Instruction::RaiseChallenge.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

@@ -4,7 +4,7 @@ use solana_program::{
 };
 use wheels::{layout::Encodable, DataLayoutError};
 
-use crate::{pda::delegation_state_pda, CommitFinalizeArgs, DlpInstruction};
+use crate::{pda::delegation_state_pda, CommitFinalizeArgs};
 
 /// Builds a direct-cluster commit that carries its payload inline.
 ///
@@ -28,7 +28,7 @@ pub fn commit_finalize(
             AccountMeta::new(delegation_state_pda(&delegated_account), false),
             AccountMeta::new_readonly(delegation_cluster, false),
         ],
-        data: [DlpInstruction::CommitFinalize.to_vec(), args.encode()?]
+        data: [dpi::Instruction::CommitFinalize.to_vec(), args.encode()?]
             .concat(),
     })
 }

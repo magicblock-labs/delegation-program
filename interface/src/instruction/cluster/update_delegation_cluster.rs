@@ -4,7 +4,7 @@ use solana_program::{
 };
 use wheels::layout::Encodable;
 
-use crate::{DlpInstruction, UpdateDelegationClusterArgs};
+use crate::UpdateDelegationClusterArgs;
 
 /// Builds the instruction that updates challenge policy for future work.
 pub fn update_delegation_cluster(
@@ -19,7 +19,7 @@ pub fn update_delegation_cluster(
             AccountMeta::new(delegation_cluster, false),
         ],
         data: [
-            DlpInstruction::UpdateDelegationCluster.to_vec(),
+            dpi::Instruction::UpdateDelegationCluster.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

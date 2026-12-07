@@ -68,7 +68,7 @@ pub fn fast_process_instruction(
 
     // return: 55 CU
 
-    if tag == dpi::DlpInstruction::CommitFinalize as u8 {
+    if tag == dpi::Instruction::CommitFinalize as u8 {
         // return: 75 CU
 
         //if data.len() < 100000 {
@@ -78,17 +78,17 @@ pub fn fast_process_instruction(
             accounts,
             instruction_data,
         ));
-    } else if tag == dpi::DlpInstruction::CommitFinalizeFromBuffer as u8 {
+    } else if tag == dpi::Instruction::CommitFinalizeFromBuffer as u8 {
         return Some(processor::process_commit_finalize_from_buffer(
             accounts,
             instruction_data,
         ));
-    } else if tag == dpi::DlpInstruction::WriteStateBuffer as u8 {
+    } else if tag == dpi::Instruction::WriteStateBuffer as u8 {
         return Some(processor::process_write_state_buffer(
             accounts,
             instruction_data,
         ));
-    } else if let Ok(ix) = dpi::DlpInstruction::try_from(tag) {
+    } else if let Ok(ix) = dpi::Instruction::try_from(tag) {
         return Some(processor::process_instruction(
             accounts,
             instruction_data,
@@ -130,7 +130,7 @@ pub fn slow_process_instruction(
         return Err(ProgramError::InvalidInstructionData);
     };
 
-    if dpi::DlpInstruction::try_from(tag).is_ok() {
+    if dpi::Instruction::try_from(tag).is_ok() {
         return Err(ProgramError::InvalidInstructionData);
     }
 

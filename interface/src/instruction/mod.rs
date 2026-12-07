@@ -4,7 +4,7 @@ use strum::IntoStaticStr;
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TryFromPrimitive, IntoStaticStr)]
 #[rustfmt::skip]
-pub enum DlpInstruction {
+pub enum Instruction {
     /// Creates one delegation cluster and its optional verifier registry.
     InitDelegationCluster = 100,
     /// Registers one operator and deposits its initial stake.
@@ -47,7 +47,7 @@ pub enum DlpInstruction {
     CloseStateBuffer = 117,
 }
 
-impl DlpInstruction {
+impl Instruction {
     pub fn to_vec(self) -> Vec<u8> {
         vec![self as u8]
     }

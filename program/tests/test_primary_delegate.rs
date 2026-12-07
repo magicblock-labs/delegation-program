@@ -4,8 +4,7 @@ use dpi::{
     instruction::{delegate, delegate_many},
     legacy::pda::{fees_vault_pda, DELEGATE_BUFFER_TAG},
     pda::{delegation_state_pda, surplus_vault_pda, DELEGATION_STATE_SEED},
-    DelegationState, DlpInstruction, UndelegationRequester,
-    DELEGATION_FEE_LAMPORTS,
+    DelegationState, UndelegationRequester, DELEGATION_FEE_LAMPORTS,
 };
 use solana_program::{
     account_info::AccountInfo,
@@ -417,7 +416,7 @@ async fn test_delegate_rejects_empty_batch() {
                 false,
             ),
         ],
-        data: DlpInstruction::Delegate.to_vec(),
+        data: dpi::Instruction::Delegate.to_vec(),
     };
 
     let result = submit_instruction(&context, instruction).await;

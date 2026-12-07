@@ -3,10 +3,7 @@ use solana_program::{
     pubkey::Pubkey,
 };
 
-use crate::{
-    pda::{pending_commitment_pda, verifier_bond_pda},
-    DlpInstruction,
-};
+use crate::pda::{pending_commitment_pda, verifier_bond_pda};
 
 /// Builds the instruction that approves one account-state commitment.
 pub fn approve_commitment(
@@ -28,6 +25,6 @@ pub fn approve_commitment(
                 false,
             ),
         ],
-        data: DlpInstruction::ApproveCommitment.to_vec(),
+        data: dpi::Instruction::ApproveCommitment.to_vec(),
     }
 }

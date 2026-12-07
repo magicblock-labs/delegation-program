@@ -4,12 +4,9 @@ use solana_program::{
 };
 use solana_sdk_ids::system_program;
 
-use crate::{
-    pda::{
-        challenge_pda, legacy_delegation_metadata_pda,
-        legacy_delegation_record_pda, pending_commitment_pda, state_buffer_pda,
-    },
-    DlpInstruction,
+use crate::pda::{
+    challenge_pda, legacy_delegation_metadata_pda,
+    legacy_delegation_record_pda, pending_commitment_pda, state_buffer_pda,
 };
 
 /// Builds the instruction that finalizes one approved commitment.
@@ -73,6 +70,6 @@ fn finalize_commitment_with_state_authority(
     Instruction {
         program_id: crate::ID,
         accounts,
-        data: DlpInstruction::FinalizeCommitment.to_vec(),
+        data: dpi::Instruction::FinalizeCommitment.to_vec(),
     }
 }

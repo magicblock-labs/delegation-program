@@ -7,7 +7,7 @@ use wheels::layout::Encodable;
 
 use crate::{
     pda::{verifier_bond_pda, verifier_registry_pda},
-    DlpInstruction, UpdateVerifierRegistryArgs,
+    UpdateVerifierRegistryArgs,
 };
 
 /// Builds the instruction that updates the verifier selection registry.
@@ -30,7 +30,7 @@ pub fn update_verifier_registry(
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            DlpInstruction::UpdateVerifierRegistry.to_vec(),
+            dpi::Instruction::UpdateVerifierRegistry.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

@@ -6,7 +6,7 @@ use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
     pda::{delegation_state_pda, state_buffer_pda},
-    CommitFinalizeFromBufferArgs, DlpInstruction,
+    CommitFinalizeFromBufferArgs,
 };
 
 /// Builds a direct-cluster commit that consumes a finalized StateBuffer.
@@ -40,7 +40,7 @@ pub fn commit_finalize_from_buffer(
             AccountMeta::new_readonly(delegation_cluster, false),
         ],
         data: [
-            DlpInstruction::CommitFinalizeFromBuffer.to_vec(),
+            dpi::Instruction::CommitFinalizeFromBuffer.to_vec(),
             args.encode()?,
         ]
         .concat(),
