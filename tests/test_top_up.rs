@@ -14,8 +14,10 @@ use solana_program::{hash::Hash, native_token::LAMPORTS_PER_SOL, rent::Rent};
 use solana_program_test::{BanksClient, ProgramTest};
 use solana_sdk::{
     account::{Account, ReadableAccount},
+    instruction::InstructionError,
+    pubkey::Pubkey,
     signature::{Keypair, Signer},
-    transaction::Transaction,
+    transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
 
@@ -296,6 +298,76 @@ async fn test_undelegate_and_close() {
         payer_lamports,
         prev_payer_lamports + ephemeral_balance_lamports
     );
+}
+
+#[tokio::test]
+async fn test_top_up_rejects_invalid_escrow_owner() {
+    assert_top_up_rejects_invalid_escrow(
+        Pubkey::new_unique(),
+        vec![],
+        InstructionError::InvalidAccountOwner,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_top_up_rejects_non_empty_escrow_data() {
+    assert_top_up_rejects_invalid_escrow(
+        system_program::id(),
+        vec![1],
+        InstructionError::InvalidAccountData,
+    )
+    .await;
+}
+
+async fn assert_top_up_rejects_invalid_escrow(
+    owner: Pubkey,
+    data: Vec<u8>,
+    expected: InstructionError,
+) {
+    let mut program_test = ProgramTest::default();
+    program_test.prefer_bpf(true);
+    program_test.add_program("dlp", dlp_api::ID, None);
+
+    let payer = Keypair::new();
+    let escrow_pda = ephemeral_balance_pda_from_payer(&payer.pubkey(), 0);
+    program_test.add_account(
+        payer.pubkey(),
+        Account {
+            lamports: 10 * LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        escrow_pda,
+        Account {
+            lamports: LAMPORTS_PER_SOL,
+            data,
+            owner,
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
+    let (banks, _, blockhash) = program_test.start().await;
+    let ix = dlp_api::instruction_builder::top_up_ephemeral_balance(
+        payer.pubkey(),
+        payer.pubkey(),
+        Some(LAMPORTS_PER_SOL),
+        Some(0),
+    );
+    let tx = Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&payer.pubkey()),
+        &[&payer],
+        blockhash,
+    );
+
+    let err = banks.process_transaction(tx).await.unwrap_err().unwrap();
+    assert_eq!(err, TransactionError::InstructionError(0, expected));
 }
 
 async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
