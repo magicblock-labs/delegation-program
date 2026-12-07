@@ -1,19 +1,35 @@
 use dlp::solana_program;
-use dlp_api::pda::{
-    commit_record_pda_from_delegated_account,
-    commit_state_pda_from_delegated_account,
-    delegation_metadata_pda_from_delegated_account,
-    delegation_record_pda_from_delegated_account, fees_vault_pda,
-    validator_fees_vault_pda_from_validator,
+use dlp_api::{
+    consts::EXTERNAL_UNDELEGATE_DISCRIMINATOR,
+    error::DlpError,
+    pda::{
+        commit_record_pda_from_delegated_account,
+        commit_state_pda_from_delegated_account,
+        delegation_metadata_pda_from_delegated_account,
+        delegation_record_pda_from_delegated_account, fees_vault_pda,
+        validator_fees_vault_pda_from_validator,
+    },
 };
-use solana_program::{hash::Hash, native_token::LAMPORTS_PER_SOL, rent::Rent};
-use solana_program_test::{read_file, BanksClient, ProgramTest};
+use solana_program::{
+    account_info::AccountInfo,
+    entrypoint::ProgramResult,
+    hash::Hash,
+    native_token::LAMPORTS_PER_SOL,
+    program::{invoke, invoke_signed},
+    program_error::ProgramError,
+    pubkey::Pubkey,
+    rent::Rent,
+    sysvar::Sysvar,
+};
+use solana_program_test::{processor, read_file, BanksClient, ProgramTest};
 use solana_sdk::{
     account::Account,
+    instruction::InstructionError,
     signature::{Keypair, Signer},
-    transaction::Transaction,
+    transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
+use solana_system_interface::instruction as system_instruction;
 
 use crate::fixtures::{
     get_commit_record_account_data, get_delegation_metadata_data,
@@ -212,4 +228,202 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
 
     let (banks, payer, blockhash) = program_test.start().await;
     (banks, payer, authority, blockhash)
+}
+
+#[derive(Clone, Copy)]
+enum ValidatorMutation {
+    Assign,
+    Allocate,
+}
+
+#[tokio::test]
+async fn test_undelegate_rejects_modified_validator_owner() {
+    assert_undelegate_rejects_validator_mutation(ValidatorMutation::Assign)
+        .await;
+}
+
+#[tokio::test]
+async fn test_undelegate_rejects_modified_validator_data() {
+    assert_undelegate_rejects_validator_mutation(ValidatorMutation::Allocate)
+        .await;
+}
+
+async fn assert_undelegate_rejects_validator_mutation(
+    mutation: ValidatorMutation,
+) {
+    let mut program_test = ProgramTest::default();
+    program_test.prefer_bpf(true);
+    program_test.add_program("dlp", dlp_api::ID, None);
+    program_test.prefer_bpf(false);
+    program_test.add_program(
+        "callback-owner",
+        DELEGATED_PDA_OWNER_ID,
+        match mutation {
+            ValidatorMutation::Assign => processor!(callback_assign_validator),
+            ValidatorMutation::Allocate => {
+                processor!(callback_allocate_validator)
+            }
+        },
+    );
+    program_test.prefer_bpf(true);
+
+    let validator = crate::fixtures::keypair_from_bytes(&TEST_AUTHORITY);
+    let rent_exempt = |data: Vec<u8>| Account {
+        lamports: Rent::default().minimum_balance(data.len()),
+        data,
+        owner: dlp_api::id(),
+        executable: false,
+        rent_epoch: 0,
+    };
+
+    program_test.add_account(
+        validator.pubkey(),
+        Account {
+            lamports: 10 * LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(DELEGATED_PDA_ID, rent_exempt(vec![7; 32]));
+    program_test.add_account(
+        delegation_record_pda_from_delegated_account(&DELEGATED_PDA_ID),
+        rent_exempt(get_delegation_record_data(validator.pubkey(), None)),
+    );
+    program_test.add_account(
+        delegation_metadata_pda_from_delegated_account(&DELEGATED_PDA_ID),
+        rent_exempt(get_delegation_metadata_data(
+            validator.pubkey(),
+            Some(true),
+        )),
+    );
+    program_test.add_account(
+        fees_vault_pda(),
+        Account {
+            lamports: LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: dlp_api::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        validator_fees_vault_pda_from_validator(&validator.pubkey()),
+        Account {
+            lamports: LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: dlp_api::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
+    let (banks, _, blockhash) = program_test.start().await;
+    let ix = dlp_api::instruction_builder::undelegate(
+        validator.pubkey(),
+        DELEGATED_PDA_ID,
+        DELEGATED_PDA_OWNER_ID,
+        validator.pubkey(),
+    );
+    let tx = Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&validator.pubkey()),
+        &[&validator],
+        blockhash,
+    );
+
+    let err = banks.process_transaction(tx).await.unwrap_err().unwrap();
+    assert_eq!(
+        err,
+        TransactionError::InstructionError(
+            0,
+            InstructionError::Custom(
+                DlpError::InvalidValidatorAccountAfterCPI as u32
+            )
+        )
+    );
+
+    let validator_after = banks
+        .get_account(validator.pubkey())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(validator_after.owner, system_program::id());
+    assert!(validator_after.data.is_empty());
+    let delegated = banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
+    assert_eq!(delegated.owner, dlp_api::id());
+}
+
+fn callback_assign_validator(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    data: &[u8],
+) -> ProgramResult {
+    undelegate_callback_with_mutation(
+        program_id,
+        accounts,
+        data,
+        ValidatorMutation::Assign,
+    )
+}
+
+fn callback_allocate_validator(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    data: &[u8],
+) -> ProgramResult {
+    undelegate_callback_with_mutation(
+        program_id,
+        accounts,
+        data,
+        ValidatorMutation::Allocate,
+    )
+}
+
+fn undelegate_callback_with_mutation(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    data: &[u8],
+    mutation: ValidatorMutation,
+) -> ProgramResult {
+    if !data.starts_with(&EXTERNAL_UNDELEGATE_DISCRIMINATOR) {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let [delegated_account, undelegate_buffer_account, validator, system_program_account] =
+        accounts
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
+
+    let space = undelegate_buffer_account.data_len();
+    let (_, bump) = Pubkey::find_program_address(&[b"test-pda"], program_id);
+    invoke_signed(
+        &system_instruction::create_account(
+            validator.key,
+            delegated_account.key,
+            Rent::get()?.minimum_balance(space),
+            space as u64,
+            program_id,
+        ),
+        &[
+            validator.clone(),
+            delegated_account.clone(),
+            system_program_account.clone(),
+        ],
+        &[&[b"test-pda", &[bump]]],
+    )?;
+    delegated_account
+        .try_borrow_mut_data()?
+        .copy_from_slice(&undelegate_buffer_account.try_borrow_data()?);
+
+    let ix = match mutation {
+        ValidatorMutation::Assign => {
+            system_instruction::assign(validator.key, program_id)
+        }
+        ValidatorMutation::Allocate => {
+            system_instruction::allocate(validator.key, 1)
+        }
+    };
+    invoke(&ix, &[validator.clone(), system_program_account.clone()])
 }
