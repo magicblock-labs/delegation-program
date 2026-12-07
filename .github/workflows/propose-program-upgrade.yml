@@ -42,12 +42,14 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      - uses: magicblock-labs/.github/actions/squads-program-upgrade@2789218e3d6332e244eb2aa55b87cfb9c10c5a7f
+      - uses: magicblock-labs/.github/actions/squads-program-upgrade@cef1d570e394cd2c93a69685e71e9beb2f7fd889
         with:
           rpc-url: ${{ secrets.RPC_URL }}
           proposer-keypair: ${{ secrets.SQUADS_PROPOSER_KEYPAIR }}
           multisig: ${{ vars.SQUADS_MULTISIG_PDA }}
           program-id: DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh
           library-name: dlp
+          # Devnet deploys only SBPF v3 (SIMD-0500); mainnet accepts it too.
+          cargo-args: --arch v3
           proposal-name: ${{ inputs.proposal_name }}
           dry-run: ${{ inputs.dry_run }}
