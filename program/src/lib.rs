@@ -60,7 +60,7 @@ pub fn fast_process_instruction(
     accounts: &[pinocchio::AccountView],
     data: &[u8],
 ) -> Option<pinocchio::ProgramResult> {
-    let Some((&tag, v2_data)) = data.split_first() else {
+    let Some((&tag, instruction_data)) = data.split_first() else {
         return Some(Err(
             pinocchio::error::ProgramError::InvalidInstructionData,
         ));
@@ -68,21 +68,32 @@ pub fn fast_process_instruction(
 
     // return: 55 CU
 
-    if tag == dpi::DlpV2Instruction::CommitFinalize as u8 {
+    if tag == dpi::Instruction::CommitFinalize as u8 {
         // return: 75 CU
 
         //if data.len() < 100000 {
         //    return Some(Ok(()));
         //}
-        return Some(processor::process_commit_finalize(accounts, v2_data));
-    } else if tag == dpi::DlpV2Instruction::CommitFinalizeFromBuffer as u8 {
-        return Some(processor::process_commit_finalize_from_buffer(
-            accounts, v2_data,
+        return Some(processor::process_commit_finalize(
+            accounts,
+            instruction_data,
         ));
-    } else if tag == dpi::DlpV2Instruction::WriteStateBuffer as u8 {
-        return Some(processor::process_write_state_buffer(accounts, v2_data));
-    } else if let Ok(ix) = dpi::DlpV2Instruction::try_from(tag) {
-        return Some(processor::process_instruction(accounts, v2_data, ix));
+    } else if tag == dpi::Instruction::CommitFinalizeFromBuffer as u8 {
+        return Some(processor::process_commit_finalize_from_buffer(
+            accounts,
+            instruction_data,
+        ));
+    } else if tag == dpi::Instruction::WriteStateBuffer as u8 {
+        return Some(processor::process_write_state_buffer(
+            accounts,
+            instruction_data,
+        ));
+    } else if let Ok(ix) = dpi::Instruction::try_from(tag) {
+        return Some(processor::process_instruction(
+            accounts,
+            instruction_data,
+            ix,
+        ));
     }
 
     if data.len() < 8 {
@@ -106,80 +117,7 @@ pub fn fast_process_instruction(
     #[cfg(feature = "logging")]
     msg!("Processing instruction: {:?}", discriminator);
 
-    process_v1_fast_instruction(discriminator, program_id, accounts, data)
-}
-
-#[cfg(feature = "processor")]
-#[inline(never)]
-fn process_v1_fast_instruction(
-    discriminator: DlpDiscriminator,
-    program_id: &pinocchio::Address,
-    accounts: &[pinocchio::AccountView],
-    data: &[u8],
-) -> Option<pinocchio::ProgramResult> {
-    match discriminator {
-        DlpDiscriminator::Delegate => Some(
-            legacy::processor::fast::process_delegate(program_id, accounts, data),
-        ),
-        DlpDiscriminator::DelegateWithAnyValidator => {
-            Some(legacy::processor::fast::process_delegate_with_any_validator(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::DelegateWithActions => {
-            Some(legacy::processor::fast::process_delegate_with_actions(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::CommitState => Some(
-            legacy::processor::fast::process_commit_state(program_id, accounts, data),
-        ),
-        DlpDiscriminator::CommitStateFromBuffer => {
-            Some(legacy::processor::fast::process_commit_state_from_buffer(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::CommitDiff => Some(
-            legacy::processor::fast::process_commit_diff(program_id, accounts, data),
-        ),
-        DlpDiscriminator::CommitDiffFromBuffer => {
-            Some(legacy::processor::fast::process_commit_diff_from_buffer(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::CommitFinalize => {
-            Some(legacy::processor::fast::process_commit_finalize(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::CommitFinalizeFromBuffer => {
-            Some(legacy::processor::fast::process_commit_finalize_from_buffer(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::Finalize => Some(
-            legacy::processor::fast::process_finalize(program_id, accounts, data),
-        ),
-        DlpDiscriminator::Undelegate => Some(
-            legacy::processor::fast::process_undelegate(program_id, accounts, data),
-        ),
-        DlpDiscriminator::UndelegateConfinedAccount => {
-            Some(legacy::processor::fast::process_undelegate_confined_account(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::RequestUndelegation => {
-            Some(legacy::processor::fast::process_request_undelegation(
-                program_id, accounts, data,
-            ))
-        }
-        DlpDiscriminator::UndelegateWithRollbackAfterTimeout => Some(
-            legacy::processor::fast::process_undelegate_with_rollback_after_timeout(
-                program_id, accounts, data,
-            ),
-        ),
-        _ => None,
-    }
+    legacy::process_instruction(discriminator, program_id, accounts, data)
 }
 
 #[cfg(feature = "processor")]
@@ -192,7 +130,7 @@ pub fn slow_process_instruction(
         return Err(ProgramError::InvalidInstructionData);
     };
 
-    if dpi::DlpV2Instruction::try_from(tag).is_ok() {
+    if dpi::Instruction::try_from(tag).is_ok() {
         return Err(ProgramError::InvalidInstructionData);
     }
 

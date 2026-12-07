@@ -1,7 +1,7 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::register_operator, pda::OPERATOR_BOND_SEED,
-    OperatorBond, OperatorStatus, RegisterOperatorArgs,
+    instruction::register_operator, pda::OPERATOR_BOND_SEED, OperatorBond,
+    OperatorStatus, RegisterOperatorArgs,
 };
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,

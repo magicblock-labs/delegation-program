@@ -1,7 +1,7 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::{close_state_buffer, write_state_buffer},
+    instruction::{close_state_buffer, write_state_buffer},
     pda::{pending_commitment_pda, state_buffer_pda},
     PendingCommitment, StateBuffer, WriteStateBufferArgs,
     PENDING_COMMITMENT_STATUS_ACTIVE, PENDING_COMMITMENT_STATUS_FINALIZED,

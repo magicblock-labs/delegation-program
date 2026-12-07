@@ -16,8 +16,6 @@
 
 mod commit_finalize;
 mod commit_finalize_from_buffer;
-mod resize_delegated_account;
 
 pub use commit_finalize::*;
 pub use commit_finalize_from_buffer::*;
-pub use resize_delegated_account::*;

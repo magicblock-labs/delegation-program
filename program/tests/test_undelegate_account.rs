@@ -2,7 +2,7 @@ use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
     consts::RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR,
-    instruction_builder::{undelegate, write_state_buffer},
+    instruction::{undelegate, write_state_buffer},
     pda::{
         delegation_cluster_pda, delegation_state_pda,
         delegation_state_pda_from_bump, state_buffer_pda, surplus_vault_pda,

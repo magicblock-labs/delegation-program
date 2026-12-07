@@ -1,0 +1,35 @@
+use solana_program::{
+    instruction::{AccountMeta, Instruction},
+    pubkey::Pubkey,
+};
+use solana_sdk_ids::system_program;
+use wheels::layout::Encodable;
+
+use crate::{pda::verifier_bond_pda, RegisterVerifierArgs};
+
+/// Builds the instruction that registers one verifier for approvals.
+pub fn register_verifier(
+    verifier: Pubkey,
+    config_authority: Pubkey,
+    delegation_cluster: Pubkey,
+    args: RegisterVerifierArgs,
+) -> Instruction {
+    Instruction {
+        program_id: crate::ID,
+        accounts: vec![
+            AccountMeta::new(verifier, true),
+            AccountMeta::new_readonly(config_authority, true),
+            AccountMeta::new(
+                verifier_bond_pda(&delegation_cluster, &verifier),
+                false,
+            ),
+            AccountMeta::new_readonly(delegation_cluster, false),
+            AccountMeta::new_readonly(system_program::id(), false),
+        ],
+        data: [
+            dpi::Instruction::RegisterVerifier.to_vec(),
+            args.encode().unwrap(),
+        ]
+        .concat(),
+    }
+}

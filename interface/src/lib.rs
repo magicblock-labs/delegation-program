@@ -1,3 +1,5 @@
+extern crate self as dpi;
+
 pub use ::solana_program;
 
 pub mod args;
@@ -15,12 +17,9 @@ pub mod pda;
 pub mod requires;
 pub mod state;
 
-#[cfg(feature = "instruction")]
-pub mod instruction_builder;
-
 pub use args::*;
 pub use consts::*;
-pub use instruction::*;
+pub use instruction::Instruction;
 pub use pda::*;
 pub use state::*;
 

@@ -28,7 +28,7 @@ use wheels::{
 
 use crate::requires::{require_initialized_pda, require_owned_pda};
 
-/// Reveal challenger state for one v2 challenge.
+/// Reveal challenger state for one challenge.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` challenger identity and refund account

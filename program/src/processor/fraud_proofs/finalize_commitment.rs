@@ -41,7 +41,7 @@ use crate::{
     },
 };
 
-/// Finalize one approved v2 account-state commitment.
+/// Finalize one approved account-state commitment.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` state authority and settlement account

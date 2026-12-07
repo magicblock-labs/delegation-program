@@ -8,7 +8,7 @@
 ///
 /// It lets the legacy interface expose either the compatibility types or the current
 /// Solana 3.0 types at its API surface, while keeping the implementation itself
-/// always on Solana 3.0. The v2 interface uses the current types directly.
+/// always on Solana 3.0. The non-legacy interface uses the current types directly.
 ///
 /// In practice, compat::{Pubkey, borsh, ...} is used only for legacy public function
 /// parameters and return types. As soon as execution enters a function body, inputs
@@ -80,10 +80,3 @@ impl Compatize for latest::Pubkey {
         }
     }
 }
-
-//impl Compatize for solana_address::Address {
-//    type Compat = Pubkey;
-//    fn compatize(self) -> Pubkey {
-//        self.to_bytes().into()
-//    }
-//}

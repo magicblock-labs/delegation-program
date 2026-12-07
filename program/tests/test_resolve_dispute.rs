@@ -1,6 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction_builder::{
+    instruction::{
         challenger_reveal, finalize_challenger_commitment, finalize_commitment,
         propose_commitment, raise_challenge, register_operator,
         register_verifier, resolve_dispute, update_delegation_cluster,

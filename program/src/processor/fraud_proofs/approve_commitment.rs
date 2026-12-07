@@ -18,7 +18,7 @@ use wheels::{
 
 use crate::requires::{require_initialized_pda, require_owned_pda};
 
-/// Approve one v2 account-state commitment.
+/// Approve one account-state commitment.
 ///
 /// Accounts:
 /// 0: `[signer]`   selected verifier identity

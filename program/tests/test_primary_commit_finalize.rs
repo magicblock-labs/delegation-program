@@ -2,7 +2,7 @@ use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
     diff::compute_diff,
-    instruction_builder::commit_finalize,
+    instruction::commit_finalize,
     pda::{
         delegation_cluster_pda, delegation_state_pda, surplus_vault_pda,
         SURPLUS_VAULT_SEED,

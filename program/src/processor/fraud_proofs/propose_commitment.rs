@@ -37,7 +37,7 @@ use crate::{
     },
 };
 
-/// Propose one v2 account-state commitment.
+/// Propose one account-state commitment.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` current validator and pending account rent payer
