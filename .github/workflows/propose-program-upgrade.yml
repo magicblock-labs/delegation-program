@@ -42,12 +42,16 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
 
-      - uses: magicblock-labs/.github/actions/squads-program-upgrade@2789218e3d6332e244eb2aa55b87cfb9c10c5a7f
+      - uses: magicblock-labs/.github/actions/squads-program-upgrade@7a5f7a9846dbb925d61fe4c3f37fc1304f98e3cd
         with:
           rpc-url: ${{ secrets.RPC_URL }}
           proposer-keypair: ${{ secrets.SQUADS_PROPOSER_KEYPAIR }}
           multisig: ${{ vars.SQUADS_MULTISIG_PDA }}
           program-id: DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh
           library-name: delegation_program
+          # Devnet deploys only SBPF v3 (SIMD-0500); mainnet accepts it too.
+          # The 3.x build images lack the v3 target.
+          arch: v3
+          solana-version: v4.4.2
           proposal-name: ${{ inputs.proposal_name }}
           dry-run: ${{ inputs.dry_run }}
