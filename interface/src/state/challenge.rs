@@ -1,6 +1,5 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
-
-use crate::compat::Pubkey;
 
 pub const CHALLENGE_STATUS_AWAITING_REVEAL: u8 = 1;
 pub const CHALLENGE_STATUS_AWAITING_RESOLVER: u8 = 2;
@@ -31,10 +30,10 @@ pub struct Challenge {
     pub _pad_after_outcome: [u8; 6],
 
     /// PendingCommitment being challenged.
-    pub pending_commitment: Pubkey,
+    pub pending_commitment: Address,
 
     /// Challenger that locked stake and owns the reveal.
-    pub challenger_identity: Pubkey,
+    pub challenger_identity: Address,
 
     /// State commitment hash copied from the pending commitment at raise time.
     pub state_commitment_hash: [u8; 32],
@@ -46,13 +45,13 @@ pub struct Challenge {
     pub challenger_lamports: u64,
 
     /// Challenger-revealed account owner. Default pubkey until reveal.
-    pub challenger_owner: Pubkey,
+    pub challenger_owner: Address,
 
     /// Challenger-revealed account data hash. Zero until reveal.
     pub challenger_data_hash: [u8; 32],
 
     /// Challenger StateBuffer PDA used for reveal. Default pubkey until reveal.
-    pub challenger_state_buffer: Pubkey,
+    pub challenger_state_buffer: Address,
 
     /// Lamports locked in this challenge account.
     pub challenger_stake_lamports: u64,

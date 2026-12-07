@@ -6,7 +6,6 @@ use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
 use crate::{
-    compat::{Compatize, Modernize},
     pda::{verifier_bond_pda, verifier_registry_pda},
     DlpV2Instruction, UpdateVerifierRegistryArgs,
 };
@@ -19,21 +18,13 @@ pub fn update_verifier_registry(
     args: UpdateVerifierRegistryArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(config_authority, true),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new(
-                verifier_registry_pda(&delegation_cluster.compatize())
-                    .modernize(),
-                false,
-            ),
+            AccountMeta::new(verifier_registry_pda(&delegation_cluster), false),
             AccountMeta::new_readonly(
-                verifier_bond_pda(
-                    &delegation_cluster.compatize(),
-                    &verifier.compatize(),
-                )
-                .modernize(),
+                verifier_bond_pda(&delegation_cluster, &verifier),
                 false,
             ),
             AccountMeta::new_readonly(system_program::id(), false),

@@ -1,6 +1,5 @@
+use solana_address::Address;
 use wheels::variable_offset_layout;
-
-use crate::compat::Pubkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[variable_offset_layout(buffer_offset = any)]
@@ -9,7 +8,7 @@ pub struct ProposeCommitmentArgs {
 
     pub lamports: u64,
 
-    pub owner: Pubkey,
+    pub owner: Address,
 
     /// Whether finalization should make the account undelegatable.
     pub allow_undelegation: bool,

@@ -47,11 +47,7 @@ pub fn process_undelegate_confined_account(
     require_authorization(delegation_program_data, admin)?;
 
     // Basic checks
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
     require_initialized_delegation_record(
         delegated_account,
         delegation_record_account,
@@ -110,14 +106,14 @@ pub fn process_undelegate_confined_account(
             pda::UNDELEGATE_BUFFER_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         UndelegateBufferCtx,
     )?;
 
     create_pda(
         undelegate_buffer_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(delegated_account.data_len()),
         &[Signer::from(&seeds!(
             pda::UNDELEGATE_BUFFER_TAG,

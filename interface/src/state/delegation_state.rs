@@ -1,6 +1,7 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
 
-use crate::{compat::Pubkey, ResizeDelegatedAccountArgs};
+use crate::ResizeDelegatedAccountArgs;
 
 /// PDA: `["delegation-state", delegated_account]`.
 /// Created by `Delegate`; closed when the account is undelegated.
@@ -14,16 +15,16 @@ pub struct DelegationState {
     pub bump: u8,
 
     /// Account controlled by this delegation state.
-    pub delegated_account: Pubkey,
+    pub delegated_account: Address,
 
     /// Stable cluster authority for this delegation.
-    pub delegation_cluster: Pubkey,
+    pub delegation_cluster: Address,
 
     /// Program that owned the account before delegation.
-    pub original_owner: Pubkey,
+    pub original_owner: Address,
 
     /// Account that paid to create this delegation state.
-    pub rent_payer: Pubkey,
+    pub rent_payer: Address,
 
     /// Slot in which this delegation was created.
     pub delegation_slot: u64,

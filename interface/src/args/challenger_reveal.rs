@@ -1,6 +1,5 @@
+use solana_address::Address;
 use wheels::variable_offset_layout;
-
-use crate::compat::Pubkey;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[variable_offset_layout(buffer_offset = any)]
@@ -9,7 +8,7 @@ pub struct ChallengerRevealArgs {
     pub lamports: u64,
 
     /// Challenger-revealed account owner.
-    pub owner: Pubkey,
+    pub owner: Address,
 
     /// Hash of the full challenger-uploaded account data.
     pub data_hash: [u8; 32],

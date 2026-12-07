@@ -90,11 +90,7 @@ fn process_delegate_inner(
         return Err(ProgramError::NotEnoughAccountKeys);
     };
 
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
 
     // Check that payer and delegated_account are signers, this ensures the instruction is being called from CPI
     require_signer(payer, "payer")?;
@@ -121,7 +117,7 @@ fn process_delegate_inner(
             pda::DELEGATION_RECORD_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         DelegationRecordCtx,
     )?;
@@ -135,7 +131,7 @@ fn process_delegate_inner(
             pda::DELEGATION_METADATA_TAG,
             delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         DelegationMetadataCtx,
     )?;
@@ -158,7 +154,7 @@ fn process_delegate_inner(
     if !is_on_curve_fast(delegated_account.address()) {
         let program_id =
             if address_eq(owner_program.address(), &pinocchio_system::ID) {
-                &crate::fast::ID
+                &crate::ID
             } else {
                 owner_program.address()
             };
@@ -222,7 +218,7 @@ fn process_delegate_inner(
 
     create_pda(
         delegation_record_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::LegacyRent(DelegationRecord::size_with_discriminator()),
         &[Signer::from(&[
             Seed::from(pda::DELEGATION_RECORD_TAG),
@@ -257,7 +253,7 @@ fn process_delegate_inner(
     // Initialize the delegation metadata PDA
     create_pda(
         delegation_metadata_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::LegacyRent(delegation_metadata.serialized_size()),
         &[Signer::from(&[
             Seed::from(pda::DELEGATION_METADATA_TAG),

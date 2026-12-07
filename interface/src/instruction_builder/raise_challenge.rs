@@ -6,7 +6,6 @@ use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
 use crate::{
-    compat::{Compatize, Modernize},
     pda::{challenge_pda, pending_commitment_pda},
     DlpV2Instruction, RaiseChallengeArgs,
 };
@@ -20,21 +19,15 @@ pub fn raise_challenge(
     args: RaiseChallengeArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(challenger, true),
             AccountMeta::new(
-                challenge_pda(
-                    &account.compatize(),
-                    commit_seq,
-                    &challenger.compatize(),
-                )
-                .modernize(),
+                challenge_pda(&account, commit_seq, &challenger),
                 false,
             ),
             AccountMeta::new(
-                pending_commitment_pda(&account.compatize(), commit_seq)
-                    .modernize(),
+                pending_commitment_pda(&account, commit_seq),
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),

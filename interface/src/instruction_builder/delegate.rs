@@ -6,9 +6,8 @@ use solana_sdk_ids::system_program;
 use wheels::DataLayoutError;
 
 use crate::{
-    compat::{Compatize, Modernize},
-    legacy::pda::{fees_vault_pda, DELEGATE_BUFFER_TAG},
-    pda::{delegation_state_pda, surplus_vault_pda},
+    legacy::pda::DELEGATE_BUFFER_TAG,
+    pda::{delegation_state_pda, protocol_fees_vault_pda, surplus_vault_pda},
     DlpV2Instruction,
 };
 
@@ -50,9 +49,9 @@ pub fn delegate_many(
     accounts.push(AccountMeta::new_readonly(original_owner, false));
     accounts.push(AccountMeta::new_readonly(delegation_cluster, false));
     accounts.push(AccountMeta::new_readonly(system_program::id(), false));
-    accounts.push(AccountMeta::new(fees_vault_pda().modernize(), false));
+    accounts.push(AccountMeta::new(protocol_fees_vault_pda(), false));
     accounts.push(AccountMeta::new(
-        surplus_vault_pda(&delegation_cluster.compatize()).modernize(),
+        surplus_vault_pda(&delegation_cluster),
         false,
     ));
 
@@ -62,18 +61,17 @@ pub fn delegate_many(
             &original_owner,
         )
         .0;
-        let delegation_state =
-            delegation_state_pda(&delegated_account.compatize());
+        let delegation_state = delegation_state_pda(&delegated_account);
 
         accounts.extend_from_slice(&[
             AccountMeta::new(delegated_account, true),
             AccountMeta::new_readonly(delegate_buffer, false),
-            AccountMeta::new(delegation_state.modernize(), false),
+            AccountMeta::new(delegation_state, false),
         ]);
     }
 
     Ok(Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts,
         data: DlpV2Instruction::Delegate.to_vec(),
     })

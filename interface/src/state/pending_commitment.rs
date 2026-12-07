@@ -1,6 +1,5 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
-
-use crate::compat::Pubkey;
 
 pub const PENDING_COMMITMENT_STATUS_ACTIVE: u8 = 1;
 pub const PENDING_COMMITMENT_STATUS_AWAITING_OPERATOR_RESPONSE: u8 = 2;
@@ -30,22 +29,22 @@ pub struct PendingCommitment {
     pub status: u8,
 
     /// Delegation cluster under which this commitment was proposed.
-    pub delegation_cluster: Pubkey,
+    pub delegation_cluster: Address,
 
     /// Operator identity that posted the commitment.
-    pub operator_identity: Pubkey,
+    pub operator_identity: Address,
 
     /// OperatorBond checked when the commitment was posted.
-    pub operator_bond: Pubkey,
+    pub operator_bond: Address,
 
     /// Delegated account whose base-layer state will be finalized.
-    pub account_pubkey: Pubkey,
+    pub account_pubkey: Address,
 
     /// Monotonically increasing sequence number for this account's commitments.
     pub commit_seq: u32,
 
     /// Delegation record tying this account to the ER context.
-    pub delegation_record: Pubkey,
+    pub delegation_record: Address,
 
     /// Hash of replay/data-availability pointer bytes.
     pub da_pointer_hash: [u8; 32],
@@ -60,7 +59,7 @@ pub struct PendingCommitment {
     pub lamports: u64,
 
     /// Owner committed by the operator.
-    pub owner: Pubkey,
+    pub owner: Address,
 
     /// Whether finalization should make the account undelegatable.
     pub allow_undelegation: bool,
@@ -73,7 +72,7 @@ pub struct PendingCommitment {
     pub state_commitment_hash: [u8; 32],
 
     /// Registry account used when this commitment was posted.
-    pub verifier_registry: Pubkey,
+    pub verifier_registry: Address,
 
     /// Monotonic id for this approval/challenge window.
     pub challenge_window_id: u64,
@@ -94,7 +93,7 @@ pub struct PendingCommitment {
     pub approval_threshold: u16,
 
     /// Resolver copied when the commitment is proposed.
-    pub resolver: Pubkey,
+    pub resolver: Address,
 
     /// Minimum challenge stake copied when the commitment is proposed.
     pub min_challenger_stake: u64,
@@ -106,7 +105,7 @@ pub struct PendingCommitment {
     pub match_penalty_bps: u16,
 
     /// Active Challenge account, if any.
-    pub active_challenge: Option<Pubkey>,
+    pub active_challenge: Option<Address>,
 
     /// Which opened state finalization must use after dispute resolution.
     pub resolved_state_source: Option<u8>,
@@ -126,7 +125,7 @@ pub struct PendingCommitment {
 #[fixed_offset_layout(buffer_offset = any)]
 pub struct SelectedVerifier {
     /// Selected verifier identity.
-    pub verifier_identity: Pubkey,
+    pub verifier_identity: Address,
 
     /// Whether this verifier has approved this commitment.
     pub approved: bool,

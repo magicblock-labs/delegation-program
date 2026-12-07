@@ -14,7 +14,7 @@ use crate::{
 pub fn init_protocol_fees_vault(payer: Pubkey) -> Instruction {
     let fees_vault_pda = fees_vault_pda().modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new(fees_vault_pda, false),

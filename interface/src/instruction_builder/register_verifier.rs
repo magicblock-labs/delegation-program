@@ -5,11 +5,7 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{
-    compat::{Compatize, Modernize},
-    pda::verifier_bond_pda,
-    DlpV2Instruction, RegisterVerifierArgs,
-};
+use crate::{pda::verifier_bond_pda, DlpV2Instruction, RegisterVerifierArgs};
 
 /// Builds the instruction that registers one verifier for v2 approvals.
 pub fn register_verifier(
@@ -19,16 +15,12 @@ pub fn register_verifier(
     args: RegisterVerifierArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(verifier, true),
             AccountMeta::new_readonly(config_authority, true),
             AccountMeta::new(
-                verifier_bond_pda(
-                    &delegation_cluster.compatize(),
-                    &verifier.compatize(),
-                )
-                .modernize(),
+                verifier_bond_pda(&delegation_cluster, &verifier),
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),

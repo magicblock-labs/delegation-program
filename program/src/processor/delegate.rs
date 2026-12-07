@@ -82,12 +82,12 @@ pub fn process_delegate(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster_state.cluster_id().as_ref(),
             &delegation_cluster_bump,
-            crate::fast::ID.as_ref(),
+            crate::ID.as_ref(),
             PDA_MARKER,
         ],
         false,
     )?;
-    require_owned_by!(delegation_cluster, &crate::fast::ID);
+    require_owned_by!(delegation_cluster, &crate::ID);
     require_eq!(
         &delegation_cluster_state.discriminator(),
         &DelegationCluster::DISCRIMINATOR,
@@ -136,12 +136,12 @@ pub fn process_delegate(
         };
 
         require_signer!(delegated_account);
-        require_owned_by!(delegated_account, &crate::fast::ID);
+        require_owned_by!(delegated_account, &crate::ID);
 
         let delegation_state_bump = dpi::requires::require_uninitialized_pda(
             delegation_state,
             &[DELEGATION_STATE_SEED, delegated_account.address().as_ref()],
-            &crate::fast::ID,
+            &crate::ID,
             true,
             StandardCtx::new("delegation state"),
         )?;
@@ -165,7 +165,7 @@ pub fn process_delegate(
 
         create_pda_with_rent_exempt_lamports(
             delegation_state,
-            &crate::fast::ID,
+            &crate::ID,
             DelegationState::DATA_LEN,
             state_creation_lamports,
             &[Signer::from(&[

@@ -48,7 +48,7 @@ pub fn undelegate_with_rollback_after_timeout(
             .modernize();
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(delegated_account, true),
             AccountMeta::new_readonly(owner_program, false),

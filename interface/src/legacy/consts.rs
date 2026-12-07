@@ -20,7 +20,7 @@ pub const EXTERNAL_UNDELEGATE_DISCRIMINATOR: [u8; 8] =
     [196, 28, 41, 206, 48, 37, 51, 167];
 
 /// The program ID of the delegation program.
-pub const DELEGATION_PROGRAM_ID: Pubkey = crate::id();
+pub const DELEGATION_PROGRAM_ID: Pubkey = crate::legacy::id();
 
 /// Default validator identity (used when none is provided during delegation).
 #[cfg(not(feature = "unit_test_config"))]
@@ -44,7 +44,7 @@ pub const BPF_LOADER_UPGRADEABLE_ID: Address =
 
 pub const DELEGATION_PROGRAM_DATA_ID: Address = Address::new_from_array(
     const_crypto::ed25519::derive_program_address(
-        &[crate::fast::ID.as_array()],
+        &[crate::ID.as_array()],
         BPF_LOADER_UPGRADEABLE_ID.as_array(),
     )
     .0,

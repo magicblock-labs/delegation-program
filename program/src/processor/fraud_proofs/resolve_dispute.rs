@@ -64,13 +64,9 @@ pub fn process_resolve_dispute(
         return Err(ProgramError::Immutable);
     }
 
-    require_owned_pda(challenge, &crate::fast::ID, "challenge")?;
-    require_owned_pda(
-        pending_commitment,
-        &crate::fast::ID,
-        "pending commitment",
-    )?;
-    require_owned_pda(operator_bond, &crate::fast::ID, "operator bond")?;
+    require_owned_pda(challenge, &crate::ID, "challenge")?;
+    require_owned_pda(pending_commitment, &crate::ID, "pending commitment")?;
+    require_owned_pda(operator_bond, &crate::ID, "operator bond")?;
 
     let pending_data = pending_commitment.try_borrow()?;
     let pending = PendingCommitment::decode(pending_data.as_ref())?;
@@ -189,7 +185,7 @@ fn validate_delegation_cluster(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -232,7 +228,7 @@ fn validate_operator_bond(
     require_initialized_pda(
         operator_bond,
         &[OPERATOR_BOND_SEED, pending.delegation_cluster().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "operator bond",
     )?;
@@ -262,7 +258,7 @@ fn validate_pending_commitment(
             pending.account_pubkey().as_ref(),
             &commit_seq_bytes,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "pending commitment",
     )?;
@@ -309,7 +305,7 @@ fn validate_challenge(
             &commit_seq_bytes,
             challenger.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "challenge",
     )?;

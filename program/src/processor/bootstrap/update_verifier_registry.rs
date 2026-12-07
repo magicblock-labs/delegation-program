@@ -55,7 +55,7 @@ pub fn process_update_verifier_registry(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster_state.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -69,11 +69,11 @@ pub fn process_update_verifier_registry(
             VERIFIER_REGISTRY_SEED,
             delegation_cluster.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         "verifier registry",
     )?;
-    require_owned_pda(verifier_bond, &crate::fast::ID, "verifier bond")?;
+    require_owned_pda(verifier_bond, &crate::ID, "verifier bond")?;
 
     let verifier_bond_data = verifier_bond.try_borrow()?;
     let verifier_bond_state =
@@ -191,7 +191,7 @@ fn validate_verifier_bond(
             delegation_cluster.address().as_ref(),
             verifier_bond.verifier_identity().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "verifier bond",
     )?;

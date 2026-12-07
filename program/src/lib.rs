@@ -44,13 +44,6 @@ mod cu;
 #[cfg(all(feature = "entrypoint", not(feature = "no-entrypoint")))]
 mod entrypoint;
 
-#[cfg(any(feature = "processor", feature = "pinocchio-rt"))]
-pub(crate) mod fast {
-    pinocchio::address::declare_id!(
-        "DELeGGvXpWV2fqJUhqcF5ZSYMS4JTLjteaAMARRSaeSh"
-    );
-}
-
 #[cfg(feature = "solana-security-txt")]
 solana_security_txt::security_txt! {
     name: "MagicBlock Delegation Program",

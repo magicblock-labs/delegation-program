@@ -1,6 +1,7 @@
+use solana_address::Address;
 use wheels::fixed_offset_layout;
 
-use crate::{compat::Pubkey, error::DlpError};
+use crate::error::DlpError;
 
 /// Chunked account-state transport shared by Direct and fraud-proof flows.
 ///
@@ -22,13 +23,13 @@ pub struct StateBuffer {
     ///
     /// This is the operator identity for an operator commitment buffer, or the
     /// challenger identity for a challenger dispute buffer.
-    pub authority: Pubkey,
+    pub authority: Address,
 
     /// Account that funded this buffer and receives its reclaimed rent.
-    pub rent_payer: Pubkey,
+    pub rent_payer: Address,
 
     /// Delegated account whose payload is stored after this header.
-    pub account_pubkey: Pubkey,
+    pub account_pubkey: Address,
 
     /// Commit sequence number that identifies this opened buffer.
     pub commit_seq: u32,

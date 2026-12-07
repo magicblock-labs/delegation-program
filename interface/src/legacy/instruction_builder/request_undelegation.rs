@@ -42,7 +42,7 @@ pub fn request_undelegation(
         )
         .modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(delegation_rent_payer, true),
             AccountMeta::new_readonly(delegated_account, true),

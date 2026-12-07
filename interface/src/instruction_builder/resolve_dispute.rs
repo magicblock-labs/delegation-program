@@ -5,9 +5,10 @@ use solana_program::{
 use wheels::layout::Encodable;
 
 use crate::{
-    compat::{Compatize, Modernize},
-    legacy::pda::fees_vault_pda,
-    pda::{challenge_pda, operator_bond_pda, pending_commitment_pda},
+    pda::{
+        challenge_pda, operator_bond_pda, pending_commitment_pda,
+        protocol_fees_vault_pda,
+    },
     DlpV2Instruction, ResolveDisputeArgs,
 };
 
@@ -21,30 +22,21 @@ pub fn resolve_dispute(
     args: ResolveDisputeArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new_readonly(resolver, true),
             AccountMeta::new(
-                challenge_pda(
-                    &account.compatize(),
-                    commit_seq,
-                    &challenger.compatize(),
-                )
-                .modernize(),
+                challenge_pda(&account, commit_seq, &challenger),
                 false,
             ),
             AccountMeta::new(
-                pending_commitment_pda(&account.compatize(), commit_seq)
-                    .modernize(),
+                pending_commitment_pda(&account, commit_seq),
                 false,
             ),
-            AccountMeta::new(
-                operator_bond_pda(&delegation_cluster.compatize()).modernize(),
-                false,
-            ),
+            AccountMeta::new(operator_bond_pda(&delegation_cluster), false),
             AccountMeta::new(challenger, false),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new(fees_vault_pda().modernize(), false),
+            AccountMeta::new(protocol_fees_vault_pda(), false),
         ],
         data: [
             DlpV2Instruction::ResolveDispute.to_vec(),

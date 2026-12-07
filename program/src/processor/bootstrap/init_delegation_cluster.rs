@@ -1,15 +1,15 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    compat::Pubkey,
-    legacy::pda::fees_vault_pda,
     pda::{
-        DELEGATION_CLUSTER_SEED, SURPLUS_VAULT_SEED, VERIFIER_REGISTRY_SEED,
+        protocol_fees_vault_pda, DELEGATION_CLUSTER_SEED, SURPLUS_VAULT_SEED,
+        VERIFIER_REGISTRY_SEED,
     },
     ChallengeConfig, ChallengeConfigView, DelegationCluster,
     InitDelegationClusterArgs, InitDelegationClusterArgsView, SurplusVault,
     VerifierRegistry,
 };
 use pinocchio::{
+    address::Address,
     cpi::{Seed, Signer},
     error::ProgramError,
     AccountView, ProgramResult,
@@ -67,14 +67,14 @@ pub fn process_init_delegation_cluster(
     let delegation_cluster_bump = require_uninitialized_pda(
         delegation_cluster,
         &[DELEGATION_CLUSTER_SEED, cluster_identity.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         StandardCtx::new("delegation cluster"),
     )?;
     let surplus_vault_bump = require_uninitialized_pda(
         surplus_vault,
         &[SURPLUS_VAULT_SEED, delegation_cluster.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         StandardCtx::new("surplus vault"),
     )?;
@@ -103,7 +103,7 @@ pub fn process_init_delegation_cluster(
 
     create_pda(
         delegation_cluster,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(delegation_cluster_len),
         &[Signer::from(&[
             Seed::from(DELEGATION_CLUSTER_SEED),
@@ -121,7 +121,7 @@ pub fn process_init_delegation_cluster(
         validator_rotation_authority: *args.validator_rotation_authority(),
         current_validator: *args.current_validator(),
         paused: false,
-        protocol_fee_vault: fees_vault_pda(),
+        protocol_fee_vault: protocol_fees_vault_pda(),
         surplus_vault: *surplus_vault.address(),
         challenge_config,
     }
@@ -129,7 +129,7 @@ pub fn process_init_delegation_cluster(
 
     create_pda(
         surplus_vault,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(SurplusVault::DATA_LEN),
         &[Signer::from(&[
             Seed::from(SURPLUS_VAULT_SEED),
@@ -151,14 +151,14 @@ pub fn process_init_delegation_cluster(
                 VERIFIER_REGISTRY_SEED,
                 delegation_cluster.address().as_ref(),
             ],
-            &crate::fast::ID,
+            &crate::ID,
             true,
             StandardCtx::new("verifier registry"),
         )?;
 
         create_pda(
             verifier_registry,
-            &crate::fast::ID,
+            &crate::ID,
             AccountSpace::CurrentRent(VerifierRegistry::MIN_DATA_LEN),
             &[Signer::from(&[
                 Seed::from(VERIFIER_REGISTRY_SEED),
@@ -185,7 +185,7 @@ fn validate_init_args(
     args: &InitDelegationClusterArgsView<'_>,
     challenge_config: Option<&ChallengeConfigView<'_>>,
 ) -> ProgramResult {
-    let default_pubkey = Pubkey::default();
+    let default_pubkey = Address::default();
 
     require_ne_keys!(
         args.current_validator(),
@@ -210,7 +210,7 @@ pub(super) fn validate_challenge_config(
 ) -> ProgramResult {
     require_ne_keys!(
         config.resolver(),
-        &Pubkey::default(),
+        &Address::default(),
         ProgramError::InvalidInstructionData
     );
     require_ne!(

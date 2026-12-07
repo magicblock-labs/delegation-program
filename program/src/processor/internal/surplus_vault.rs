@@ -16,7 +16,7 @@ pub(crate) fn validate_surplus_vault(
         surplus_vault.address(),
         ProgramError::InvalidAccountData
     );
-    require_owned_by!(surplus_vault, &crate::fast::ID);
+    require_owned_by!(surplus_vault, &crate::ID);
     if writable {
         require!(surplus_vault.is_writable(), ProgramError::Immutable);
     }

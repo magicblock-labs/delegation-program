@@ -24,7 +24,7 @@ pub fn validator_claim_fees(
     let validator_fees_vault_pda =
         validator_fees_vault_pda_from_validator(&validator_compat).modernize();
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::legacy::id().modernize(),
         accounts: vec![
             AccountMeta::new(validator, true),
             AccountMeta::new(fees_vault_pda, false),

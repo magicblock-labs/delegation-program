@@ -5,12 +5,10 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 
 use crate::{
-    compat::{Compatize, Modernize},
-    legacy::pda::{
-        delegation_metadata_pda_from_delegated_account,
-        delegation_record_pda_from_delegated_account,
+    pda::{
+        challenge_pda, legacy_delegation_metadata_pda,
+        legacy_delegation_record_pda, pending_commitment_pda, state_buffer_pda,
     },
-    pda::{challenge_pda, pending_commitment_pda, state_buffer_pda},
     DlpV2Instruction,
 };
 
@@ -37,12 +35,7 @@ pub fn finalize_challenger_commitment(
     account: Pubkey,
     commit_seq: u32,
 ) -> Instruction {
-    let challenge = challenge_pda(
-        &account.compatize(),
-        commit_seq,
-        &challenger.compatize(),
-    )
-    .modernize();
+    let challenge = challenge_pda(&account, commit_seq, &challenger);
 
     finalize_commitment_with_state_authority(
         challenger,
@@ -62,31 +55,12 @@ fn finalize_commitment_with_state_authority(
 ) -> Instruction {
     let mut accounts = vec![
         AccountMeta::new(state_authority, true),
-        AccountMeta::new(
-            pending_commitment_pda(&account.compatize(), commit_seq)
-                .modernize(),
-            false,
-        ),
+        AccountMeta::new(pending_commitment_pda(&account, commit_seq), false),
         AccountMeta::new(account, false),
-        AccountMeta::new(
-            delegation_record_pda_from_delegated_account(&account.compatize())
-                .modernize(),
-            false,
-        ),
-        AccountMeta::new(
-            delegation_metadata_pda_from_delegated_account(
-                &account.compatize(),
-            )
-            .modernize(),
-            false,
-        ),
+        AccountMeta::new(legacy_delegation_record_pda(&account), false),
+        AccountMeta::new(legacy_delegation_metadata_pda(&account), false),
         AccountMeta::new_readonly(
-            state_buffer_pda(
-                &account.compatize(),
-                commit_seq,
-                &state_authority.compatize(),
-            )
-            .modernize(),
+            state_buffer_pda(&account, commit_seq, &state_authority),
             false,
         ),
         AccountMeta::new_readonly(delegation_cluster, false),
@@ -97,7 +71,7 @@ fn finalize_commitment_with_state_authority(
     }
 
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts,
         data: DlpV2Instruction::FinalizeCommitment.to_vec(),
     }

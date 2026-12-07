@@ -126,7 +126,7 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
             DELEGATION_STATE_SEED,
             delegated_account.address().as_ref(),
             &state_bump,
-            crate::fast::ID.as_ref(),
+            crate::ID.as_ref(),
             PDA_MARKER,
         ])
         .to_bytes();

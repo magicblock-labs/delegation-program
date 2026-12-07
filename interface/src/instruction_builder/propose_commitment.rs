@@ -6,12 +6,8 @@ use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
 use crate::{
-    compat::{Compatize, Modernize},
-    legacy::pda::{
-        delegation_metadata_pda_from_delegated_account,
-        delegation_record_pda_from_delegated_account,
-    },
     pda::{
+        legacy_delegation_metadata_pda, legacy_delegation_record_pda,
         operator_bond_pda, pending_commitment_pda, state_buffer_pda,
         verifier_registry_pda,
     },
@@ -26,48 +22,32 @@ pub fn propose_commitment(
     args: ProposeCommitmentArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(current_validator, true),
             AccountMeta::new_readonly(
-                operator_bond_pda(&delegation_cluster.compatize()).modernize(),
+                operator_bond_pda(&delegation_cluster),
                 false,
             ),
             AccountMeta::new(
-                pending_commitment_pda(&account.compatize(), args.commit_seq)
-                    .modernize(),
+                pending_commitment_pda(&account, args.commit_seq),
                 false,
             ),
             AccountMeta::new_readonly(
-                state_buffer_pda(
-                    &account.compatize(),
-                    args.commit_seq,
-                    &current_validator.compatize(),
-                )
-                .modernize(),
+                state_buffer_pda(&account, args.commit_seq, &current_validator),
                 false,
             ),
             AccountMeta::new_readonly(account, false),
             AccountMeta::new_readonly(
-                delegation_record_pda_from_delegated_account(
-                    &account.compatize(),
-                )
-                .modernize(),
+                legacy_delegation_record_pda(&account),
                 false,
             ),
             AccountMeta::new_readonly(
-                delegation_metadata_pda_from_delegated_account(
-                    &account.compatize(),
-                )
-                .modernize(),
+                legacy_delegation_metadata_pda(&account),
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new(
-                verifier_registry_pda(&delegation_cluster.compatize())
-                    .modernize(),
-                false,
-            ),
+            AccountMeta::new(verifier_registry_pda(&delegation_cluster), false),
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [

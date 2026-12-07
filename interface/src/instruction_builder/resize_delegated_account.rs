@@ -5,7 +5,6 @@ use solana_program::{
 use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
-    compat::{Compatize, Modernize},
     pda::{delegation_state_pda, surplus_vault_pda},
     DlpV2Instruction, ResizeDelegatedAccountArgs,
 };
@@ -35,20 +34,13 @@ pub fn resize_delegated_account(
     };
 
     Ok(Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new_readonly(current_validator, true),
             AccountMeta::new(delegated_account, false),
-            AccountMeta::new(
-                delegation_state_pda(&delegated_account.compatize())
-                    .modernize(),
-                false,
-            ),
+            AccountMeta::new(delegation_state_pda(&delegated_account), false),
             AccountMeta::new_readonly(delegation_cluster, false),
-            AccountMeta::new(
-                surplus_vault_pda(&delegation_cluster.compatize()).modernize(),
-                false,
-            ),
+            AccountMeta::new(surplus_vault_pda(&delegation_cluster), false),
         ],
         data,
     })

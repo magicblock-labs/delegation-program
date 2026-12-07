@@ -5,7 +5,6 @@ use solana_program::{
 use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
-    compat::{Compatize, Modernize},
     pda::{delegation_state_pda, state_buffer_pda},
     CommitFinalizeFromBufferArgs, DlpV2Instruction,
 };
@@ -25,22 +24,17 @@ pub fn commit_finalize_from_buffer(
     // CHECKPOINT: Do not add a writable cluster-wide account to this path.
     // Its absence is what preserves parallel commits across delegated accounts.
     Ok(Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new_readonly(current_validator, true),
             AccountMeta::new(delegated_account, false),
-            AccountMeta::new(
-                delegation_state_pda(&delegated_account.compatize())
-                    .modernize(),
-                false,
-            ),
+            AccountMeta::new(delegation_state_pda(&delegated_account), false),
             AccountMeta::new_readonly(
                 state_buffer_pda(
-                    &delegated_account.compatize(),
+                    &delegated_account,
                     args.commit_seq,
-                    &current_validator.compatize(),
-                )
-                .modernize(),
+                    &current_validator,
+                ),
                 false,
             ),
             AccountMeta::new_readonly(delegation_cluster, false),

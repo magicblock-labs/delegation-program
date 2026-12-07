@@ -58,7 +58,7 @@ pub fn process_register_operator(
             DELEGATION_CLUSTER_SEED,
             delegation_cluster_state.cluster_id().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false,
         "delegation cluster",
     )?;
@@ -96,14 +96,14 @@ pub fn process_register_operator(
     let operator_bond_bump = require_uninitialized_pda(
         operator_bond,
         &[OPERATOR_BOND_SEED, delegation_cluster.address().as_ref()],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         StandardCtx::new("operator bond"),
     )?;
 
     create_pda(
         operator_bond,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(OperatorBond::DATA_LEN),
         &[Signer::from(&[
             Seed::from(OPERATOR_BOND_SEED),

@@ -5,11 +5,7 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{
-    compat::{Compatize, Modernize},
-    pda::operator_bond_pda,
-    DlpV2Instruction, RegisterOperatorArgs,
-};
+use crate::{pda::operator_bond_pda, DlpV2Instruction, RegisterOperatorArgs};
 
 /// Builds the instruction that registers one operator for v2 commitments.
 pub fn register_operator(
@@ -19,14 +15,11 @@ pub fn register_operator(
     args: RegisterOperatorArgs,
 ) -> Instruction {
     Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(current_validator, true),
             AccountMeta::new_readonly(config_authority, true),
-            AccountMeta::new(
-                operator_bond_pda(&delegation_cluster.compatize()).modernize(),
-                false,
-            ),
+            AccountMeta::new(operator_bond_pda(&delegation_cluster), false),
             AccountMeta::new_readonly(delegation_cluster, false),
             AccountMeta::new_readonly(system_program::id(), false),
         ],

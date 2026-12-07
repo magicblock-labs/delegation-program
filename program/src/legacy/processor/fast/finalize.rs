@@ -67,11 +67,7 @@ pub fn process_finalize(
     };
 
     require_signer(validator, "validator")?;
-    require_owned_pda(
-        delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
     require_initialized_delegation_record(
         delegated_account,
         delegation_record_account,

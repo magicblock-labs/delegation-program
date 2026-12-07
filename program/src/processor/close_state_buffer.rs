@@ -47,7 +47,7 @@ pub fn process_close_state_buffer(
             authority.address().as_ref(),
             &state_buffer_bump,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true
     );
 
@@ -56,7 +56,7 @@ pub fn process_close_state_buffer(
         return Ok(());
     }
 
-    require_owned_by!(state_buffer, &crate::fast::ID);
+    require_owned_by!(state_buffer, &crate::ID);
     let state_buffer_data = state_buffer.try_borrow()?;
     let state = StateBuffer::decode(state_buffer_data.as_ref())?;
     require_eq!(
@@ -99,11 +99,11 @@ pub fn process_close_state_buffer(
             &commit_seq,
             &pending_commitment_bump,
         ],
-        &crate::fast::ID,
+        &crate::ID,
         false
     );
     if !is_uninitialized_account(pending_commitment) {
-        require_owned_by!(pending_commitment, &crate::fast::ID);
+        require_owned_by!(pending_commitment, &crate::ID);
         let pending_data = pending_commitment.try_borrow()?;
         let pending = PendingCommitment::decode(pending_data.as_ref())?;
         require_eq!(

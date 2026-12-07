@@ -4,11 +4,7 @@ use solana_program::{
 };
 use wheels::{layout::Encodable, DataLayoutError};
 
-use crate::{
-    compat::{Compatize, Modernize},
-    pda::delegation_state_pda,
-    CommitFinalizeArgs, DlpV2Instruction,
-};
+use crate::{pda::delegation_state_pda, CommitFinalizeArgs, DlpV2Instruction};
 
 /// Builds a direct-cluster commit that carries its payload inline.
 ///
@@ -25,15 +21,11 @@ pub fn commit_finalize(
     // CHECKPOINT: Do not add a writable cluster-wide account to this path.
     // Its absence is what preserves parallel commits across delegated accounts.
     Ok(Instruction {
-        program_id: crate::id().modernize(),
+        program_id: crate::ID,
         accounts: vec![
             AccountMeta::new_readonly(current_validator, true),
             AccountMeta::new(delegated_account, false),
-            AccountMeta::new(
-                delegation_state_pda(&delegated_account.compatize())
-                    .modernize(),
-                false,
-            ),
+            AccountMeta::new(delegation_state_pda(&delegated_account), false),
             AccountMeta::new_readonly(delegation_cluster, false),
         ],
         data: [DlpV2Instruction::CommitFinalize.to_vec(), args.encode()?]

@@ -130,11 +130,7 @@ pub(crate) fn process_commit_state_internal(
     args: CommitStateInternalArgs,
 ) -> Result<(), ProgramError> {
     // Check that the origin account is delegated
-    require_owned_pda(
-        args.delegated_account,
-        &crate::fast::ID,
-        "delegated account",
-    )?;
+    require_owned_pda(args.delegated_account, &crate::ID, "delegated account")?;
     require_signer(args.validator, "validator account")?;
     require_initialized_delegation_record(
         args.delegated_account,
@@ -268,7 +264,7 @@ pub(crate) fn process_commit_state_internal(
             pda::COMMIT_STATE_TAG,
             args.delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         CommitStateAccountCtx,
     )?;
@@ -278,7 +274,7 @@ pub(crate) fn process_commit_state_internal(
             pda::COMMIT_RECORD_TAG,
             args.delegated_account.address().as_ref(),
         ],
-        &crate::fast::ID,
+        &crate::ID,
         true,
         CommitRecordCtx,
     )?;
@@ -286,7 +282,7 @@ pub(crate) fn process_commit_state_internal(
     // Initialize the PDA containing the new committed state
     create_pda(
         args.commit_state_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(args.commit_state_bytes.data_len()),
         &[Signer::from(&seeds!(
             pda::COMMIT_STATE_TAG,
@@ -299,7 +295,7 @@ pub(crate) fn process_commit_state_internal(
     // Initialize the PDA containing the record of the committed state
     create_pda(
         args.commit_record_account,
-        &crate::fast::ID,
+        &crate::ID,
         AccountSpace::CurrentRent(CommitRecord::size_with_discriminator()),
         &[Signer::from(&seeds!(
             pda::COMMIT_RECORD_TAG,
