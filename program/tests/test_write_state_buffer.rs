@@ -18,7 +18,7 @@ use wheels::layout::Decodable;
 
 mod fixtures;
 
-use crate::fixtures::v2::setup_program_test_env;
+use crate::fixtures::cluster::setup_program_test_env;
 
 #[tokio::test]
 async fn test_write_state_buffer_unregistered_authority_one_chunk_finalizes() {

@@ -1,5 +1,5 @@
 pub mod accounts;
-pub mod v2;
+pub mod cluster;
 
 #[allow(unused_imports)]
 pub(crate) use accounts::*;
