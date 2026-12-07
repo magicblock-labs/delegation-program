@@ -5,7 +5,7 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{pda::state_buffer_pda, DlpV2Instruction, WriteStateBufferArgs};
+use crate::{pda::state_buffer_pda, DlpInstruction, WriteStateBufferArgs};
 
 /// Builds one chunk write to a DLP-owned state buffer.
 ///
@@ -48,7 +48,7 @@ pub fn write_state_buffer(
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            DlpV2Instruction::WriteStateBuffer.to_vec(),
+            DlpInstruction::WriteStateBuffer.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

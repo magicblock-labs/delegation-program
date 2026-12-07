@@ -60,7 +60,7 @@ pub fn fast_process_instruction(
     accounts: &[pinocchio::AccountView],
     data: &[u8],
 ) -> Option<pinocchio::ProgramResult> {
-    let Some((&tag, v2_data)) = data.split_first() else {
+    let Some((&tag, instruction_data)) = data.split_first() else {
         return Some(Err(
             pinocchio::error::ProgramError::InvalidInstructionData,
         ));
@@ -68,21 +68,32 @@ pub fn fast_process_instruction(
 
     // return: 55 CU
 
-    if tag == dpi::DlpV2Instruction::CommitFinalize as u8 {
+    if tag == dpi::DlpInstruction::CommitFinalize as u8 {
         // return: 75 CU
 
         //if data.len() < 100000 {
         //    return Some(Ok(()));
         //}
-        return Some(processor::process_commit_finalize(accounts, v2_data));
-    } else if tag == dpi::DlpV2Instruction::CommitFinalizeFromBuffer as u8 {
-        return Some(processor::process_commit_finalize_from_buffer(
-            accounts, v2_data,
+        return Some(processor::process_commit_finalize(
+            accounts,
+            instruction_data,
         ));
-    } else if tag == dpi::DlpV2Instruction::WriteStateBuffer as u8 {
-        return Some(processor::process_write_state_buffer(accounts, v2_data));
-    } else if let Ok(ix) = dpi::DlpV2Instruction::try_from(tag) {
-        return Some(processor::process_instruction(accounts, v2_data, ix));
+    } else if tag == dpi::DlpInstruction::CommitFinalizeFromBuffer as u8 {
+        return Some(processor::process_commit_finalize_from_buffer(
+            accounts,
+            instruction_data,
+        ));
+    } else if tag == dpi::DlpInstruction::WriteStateBuffer as u8 {
+        return Some(processor::process_write_state_buffer(
+            accounts,
+            instruction_data,
+        ));
+    } else if let Ok(ix) = dpi::DlpInstruction::try_from(tag) {
+        return Some(processor::process_instruction(
+            accounts,
+            instruction_data,
+            ix,
+        ));
     }
 
     if data.len() < 8 {
@@ -192,7 +203,7 @@ pub fn slow_process_instruction(
         return Err(ProgramError::InvalidInstructionData);
     };
 
-    if dpi::DlpV2Instruction::try_from(tag).is_ok() {
+    if dpi::DlpInstruction::try_from(tag).is_ok() {
         return Err(ProgramError::InvalidInstructionData);
     }
 

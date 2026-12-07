@@ -9,10 +9,10 @@ use crate::{
         challenge_pda, operator_bond_pda, pending_commitment_pda,
         protocol_fees_vault_pda,
     },
-    DlpV2Instruction, ResolveDisputeArgs,
+    DlpInstruction, ResolveDisputeArgs,
 };
 
-/// Builds the instruction that applies a resolver decision for a v2 challenge.
+/// Builds the instruction that applies a resolver decision for a challenge.
 pub fn resolve_dispute(
     resolver: Pubkey,
     delegation_cluster: Pubkey,
@@ -39,7 +39,7 @@ pub fn resolve_dispute(
             AccountMeta::new(protocol_fees_vault_pda(), false),
         ],
         data: [
-            DlpV2Instruction::ResolveDispute.to_vec(),
+            DlpInstruction::ResolveDispute.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

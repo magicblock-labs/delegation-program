@@ -48,8 +48,6 @@ use crate::fixtures::{
     DELEGATED_PDA_OWNER_ID, ON_CURVE_KEYPAIR, TEST_AUTHORITY,
 };
 
-mod fixtures;
-
 const TEST_PDA_SEED: &[u8] = b"test-pda";
 
 #[tokio::test]

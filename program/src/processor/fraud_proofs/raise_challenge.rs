@@ -28,7 +28,7 @@ use crate::{
     },
 };
 
-/// Raise a hash-only challenge against one v2 pending commitment.
+/// Raise a hash-only challenge against one pending commitment.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` challenger identity and stake payer

@@ -9,10 +9,10 @@ use crate::{
         challenge_pda, pending_commitment_pda, protocol_fees_vault_pda,
         state_buffer_pda,
     },
-    ChallengerRevealArgs, DlpV2Instruction,
+    ChallengerRevealArgs, DlpInstruction,
 };
 
-/// Builds the instruction that reveals challenger state for a v2 challenge.
+/// Builds the instruction that reveals challenger state for a challenge.
 pub fn challenger_reveal(
     challenger: Pubkey,
     operator: Pubkey,
@@ -45,7 +45,7 @@ pub fn challenger_reveal(
             AccountMeta::new(protocol_fees_vault_pda(), false),
         ],
         data: [
-            DlpV2Instruction::ChallengerReveal.to_vec(),
+            DlpInstruction::ChallengerReveal.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

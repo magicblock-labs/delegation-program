@@ -12,8 +12,6 @@ use solana_sdk_ids::system_program;
 
 use crate::fixtures::{DELEGATED_PDA_OWNER_ID, TEST_AUTHORITY};
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_whitelist_validator_for_program() {
     // Setup

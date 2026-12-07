@@ -5,10 +5,10 @@ use solana_program::{
 
 use crate::{
     pda::{pending_commitment_pda, verifier_bond_pda},
-    DlpV2Instruction,
+    DlpInstruction,
 };
 
-/// Builds the instruction that approves one v2 account-state commitment.
+/// Builds the instruction that approves one account-state commitment.
 pub fn approve_commitment(
     verifier: Pubkey,
     delegation_cluster: Pubkey,
@@ -28,6 +28,6 @@ pub fn approve_commitment(
                 false,
             ),
         ],
-        data: DlpV2Instruction::ApproveCommitment.to_vec(),
+        data: DlpInstruction::ApproveCommitment.to_vec(),
     }
 }

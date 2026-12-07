@@ -16,8 +16,6 @@ use solana_sdk_ids::system_program;
 
 use crate::fixtures::TEST_AUTHORITY;
 
-mod fixtures;
-
 /// Helper: init validator fees vault + magic fee vault for a given validator.
 async fn setup_vault(
     banks: &BanksClient,

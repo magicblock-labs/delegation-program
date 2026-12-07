@@ -19,8 +19,6 @@ use crate::fixtures::{
     ON_CURVE_KEYPAIR, TEST_AUTHORITY,
 };
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_undelegate_on_curve() {
     // Setup

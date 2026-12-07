@@ -25,8 +25,6 @@ use crate::fixtures::{
     EXTERNAL_DELEGATE_INSTRUCTION_DISCRIMINATOR,
 };
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_delegate() {
     // Setup

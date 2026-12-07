@@ -23,7 +23,7 @@ use crate::{
     },
 };
 
-/// Register one operator for v2 commitments.
+/// Register one operator for commitments.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` current validator and stake payer

@@ -20,8 +20,6 @@ use solana_system_interface::instruction as system_instruction;
 
 use crate::fixtures::ON_CURVE_KEYPAIR;
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_delegation_confined_accounts_rejects_system_validator() {
     let (banks, payer, delegated, blockhash) = setup_program_test_env().await;

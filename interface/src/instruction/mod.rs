@@ -4,7 +4,7 @@ use strum::IntoStaticStr;
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, TryFromPrimitive, IntoStaticStr)]
 #[rustfmt::skip]
-pub enum DlpV2Instruction {
+pub enum DlpInstruction {
     /// Creates one delegation cluster and its optional verifier registry.
     InitDelegationCluster = 100,
     /// Registers one operator and deposits its initial stake.
@@ -15,9 +15,9 @@ pub enum DlpV2Instruction {
     UpdateVerifierRegistry = 103,
     /// Updates one cluster's challenge policy for future commitments.
     UpdateDelegationCluster = 104,
-    /// Proposes a new v2 account-state commitment.
+    /// Proposes a new account-state commitment.
     ProposeCommitment = 105,
-    /// Records approval from the selected verifier for a v2 commitment.
+    /// Records approval from the selected verifier for a commitment.
     ApproveCommitment = 106,
     /// Writes account-state payload bytes for Direct or fraud-proof consumption.
     ///
@@ -25,13 +25,13 @@ pub enum DlpV2Instruction {
     /// InitStateBuffer takes more arguments and AppendStateBuffer takes as less as
     /// possible.
     WriteStateBuffer = 107,
-    /// Applies an approved v2 commitment to the delegated account.
+    /// Applies an approved commitment to the delegated account.
     FinalizeCommitment = 108,
-    /// Raises a hash-only challenge against a v2 pending commitment.
+    /// Raises a hash-only challenge against a pending commitment.
     RaiseChallenge = 109,
-    /// Reveals challenger state for a v2 challenge.
+    /// Reveals challenger state for a challenge.
     ChallengerReveal = 110,
-    /// Applies resolver decision for a v2 challenge.
+    /// Applies resolver decision for a challenge.
     ResolveDispute = 111,
     /// Delegates one or more accounts to one delegation cluster.
     Delegate = 112,
@@ -47,7 +47,7 @@ pub enum DlpV2Instruction {
     CloseStateBuffer = 117,
 }
 
-impl DlpV2Instruction {
+impl DlpInstruction {
     pub fn to_vec(self) -> Vec<u8> {
         vec![self as u8]
     }

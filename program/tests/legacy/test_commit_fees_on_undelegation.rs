@@ -1,10 +1,8 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::legacy::{
-    args::CommitStateArgs,
+    consts::{COMMIT_FEE_LAMPORTS, SESSION_FEE_LAMPORTS},
     pda::{
-        commit_record_pda_from_delegated_account,
-        commit_state_pda_from_delegated_account,
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account, fees_vault_pda,
         validator_fees_vault_pda_from_validator,
@@ -20,58 +18,49 @@ use solana_sdk::{
 use solana_sdk_ids::system_program;
 
 use crate::fixtures::{
-    create_delegation_record_data, get_delegation_metadata_data,
+    create_delegation_metadata_data_with_commit_id, get_delegation_record_data,
     DELEGATED_PDA_ID, DELEGATED_PDA_OWNER_ID, TEST_AUTHORITY,
 };
 
-mod fixtures;
-
 #[tokio::test]
-async fn test_commit_and_undelegate_zero_lamports_system_owned_account() {
-    // Setup
+async fn test_commit_fees_on_undelegation() {
     let (banks, _, validator, blockhash) = setup_program_test_env().await;
+    let fees_vault_pda = fees_vault_pda();
 
-    let delegated_account_before =
-        banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
+    let fees_vault_before = banks
+        .get_account(fees_vault_pda)
+        .await
+        .unwrap()
+        .unwrap()
+        .lamports;
 
-    // Assert that the account is delegated, with some lamports and owned by dlp
-    assert!(delegated_account_before.lamports > 0);
-    assert_eq!(delegated_account_before.owner, dpi::id());
+    let delegation_record_data =
+        get_delegation_record_data(validator.pubkey(), None);
+    let delegation_metadata_data =
+        create_delegation_metadata_data_with_commit_id(
+            validator.pubkey(),
+            &[],
+            true,
+            101,
+        );
 
-    let commit_args = CommitStateArgs {
-        data: vec![],
-        nonce: 1,
-        allow_undelegation: true,
-        lamports: 0,
-    };
+    let record_rent =
+        Rent::default().minimum_balance(delegation_record_data.len());
+    let metadata_rent =
+        Rent::default().minimum_balance(delegation_metadata_data.len());
+    let expected_total_fees = (COMMIT_FEE_LAMPORTS * 100
+        + SESSION_FEE_LAMPORTS)
+        .min(record_rent + metadata_rent);
+    let expected_fees_vault_fee = expected_total_fees / 10;
 
-    let ix_commit = dpi::legacy::instruction_builder::commit_state(
-        validator.pubkey(),
-        DELEGATED_PDA_ID,
-        DELEGATED_PDA_OWNER_ID,
-        commit_args,
-    );
-    let tx_commit = Transaction::new_signed_with_payer(
-        &[ix_commit],
-        Some(&validator.pubkey()),
-        &[&validator],
-        blockhash,
-    );
-    let res_commit = banks.process_transaction(tx_commit).await;
-    assert!(res_commit.is_ok());
-
-    let ix_finalize = dpi::legacy::instruction_builder::finalize(
-        validator.pubkey(),
-        DELEGATED_PDA_ID,
-    );
-    let ix_undelegate = dpi::legacy::instruction_builder::undelegate(
+    let ix = dpi::legacy::instruction_builder::undelegate(
         validator.pubkey(),
         DELEGATED_PDA_ID,
         DELEGATED_PDA_OWNER_ID,
         validator.pubkey(),
     );
     let tx = Transaction::new_signed_with_payer(
-        &[ix_finalize, ix_undelegate],
+        &[ix],
         Some(&validator.pubkey()),
         &[&validator],
         blockhash,
@@ -79,34 +68,16 @@ async fn test_commit_and_undelegate_zero_lamports_system_owned_account() {
     let res = banks.process_transaction(tx).await;
     assert!(res.is_ok());
 
-    let commit_state_pda =
-        commit_state_pda_from_delegated_account(&DELEGATED_PDA_ID);
-    let commit_state_account =
-        banks.get_account(commit_state_pda).await.unwrap();
-    assert!(commit_state_account.is_none());
-
-    let commit_record_pda =
-        commit_record_pda_from_delegated_account(&DELEGATED_PDA_ID);
-    let commit_record_account =
-        banks.get_account(commit_record_pda).await.unwrap();
-    assert!(commit_record_account.is_none());
-
-    let delegation_record_pda =
-        delegation_record_pda_from_delegated_account(&DELEGATED_PDA_ID);
-    let delegation_record_account =
-        banks.get_account(delegation_record_pda).await.unwrap();
-    assert!(delegation_record_account.is_none());
-
-    let delegation_metadata_pda =
-        delegation_metadata_pda_from_delegated_account(&DELEGATED_PDA_ID);
-    let delegation_metadata_account =
-        banks.get_account(delegation_metadata_pda).await.unwrap();
-    assert!(delegation_metadata_account.is_none());
-
-    // Assert the account was closed
-    let delegated_account_after =
-        banks.get_account(DELEGATED_PDA_ID).await.unwrap();
-    assert!(delegated_account_after.is_none());
+    let fees_vault_after = banks
+        .get_account(fees_vault_pda)
+        .await
+        .unwrap()
+        .unwrap()
+        .lamports;
+    assert_eq!(
+        fees_vault_after,
+        fees_vault_before + expected_fees_vault_fee
+    );
 }
 
 async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
@@ -126,27 +97,21 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         },
     );
 
-    // Setup a delegated PDA that is system-owned (empty data) but initialized with
-    // the minimum rent-exempt lamports. The "zero lamports" in the test name refers
-    // to the commit args (lamports: 0), not the account balance itself.
-    let rent_data_size: usize = 4;
-    let data = vec![1u8; rent_data_size];
+    // Setup a delegated PDA
     program_test.add_account(
         DELEGATED_PDA_ID,
         Account {
-            lamports: Rent::default().minimum_balance(rent_data_size),
-            data,
+            lamports: LAMPORTS_PER_SOL,
+            data: vec![],
             owner: dpi::id(),
             executable: false,
             rent_epoch: 0,
         },
     );
 
-    let delegation_record_data = create_delegation_record_data(
-        validator.pubkey(),
-        DELEGATED_PDA_OWNER_ID,
-        Some(Rent::default().minimum_balance(rent_data_size)),
-    );
+    // Setup the delegated record PDA
+    let delegation_record_data =
+        get_delegation_record_data(validator.pubkey(), None);
     program_test.add_account(
         delegation_record_pda_from_delegated_account(&DELEGATED_PDA_ID),
         Account {
@@ -159,8 +124,14 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         },
     );
 
+    // Setup the delegated account metadata PDA with high commit id
     let delegation_metadata_data =
-        get_delegation_metadata_data(validator.pubkey(), None);
+        create_delegation_metadata_data_with_commit_id(
+            validator.pubkey(),
+            &[],
+            true,
+            101,
+        );
     program_test.add_account(
         delegation_metadata_pda_from_delegated_account(&DELEGATED_PDA_ID),
         Account {
@@ -173,6 +144,7 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         },
     );
 
+    // Setup program to test undelegation
     let data = read_file(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/tests/buffers/test_delegation.so"
@@ -188,6 +160,7 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         },
     );
 
+    // Setup the protocol fees vault
     program_test.add_account(
         fees_vault_pda(),
         Account {
@@ -199,6 +172,7 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         },
     );
 
+    // Setup the validator fees vault
     program_test.add_account(
         validator_fees_vault_pda_from_validator(&validator.pubkey()),
         Account {

@@ -20,7 +20,7 @@ use crate::{
     requires::{require_initialized_pda, require_owned_pda, require_pda},
 };
 
-/// Update the verifier registry used by v2 verifier selection.
+/// Update the verifier registry used by verifier selection.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` cluster config authority and registry rent payer

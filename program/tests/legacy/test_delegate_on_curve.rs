@@ -21,8 +21,6 @@ use solana_system_interface::instruction as system_instruction;
 
 use crate::fixtures::ON_CURVE_KEYPAIR;
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_delegate_on_curve() {
     // Setup

@@ -27,8 +27,6 @@ use crate::fixtures::{
     TEST_AUTHORITY,
 };
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_top_up_ephemeral_balance() {
     // Setup

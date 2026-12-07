@@ -22,7 +22,7 @@ use crate::{
     },
 };
 
-/// Write payload bytes into a DLP-owned v2 StateBuffer.
+/// Write payload bytes into a DLP-owned StateBuffer.
 ///
 /// This instruction is cluster-neutral. It only verifies that `authority` signs
 /// for its own canonical buffer; consuming instructions decide whether that

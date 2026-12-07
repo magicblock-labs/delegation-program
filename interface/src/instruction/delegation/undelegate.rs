@@ -6,7 +6,7 @@ use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
     pda::{delegation_state_pda, state_buffer_pda, surplus_vault_pda},
-    DlpV2Instruction, UndelegateArgs,
+    DlpInstruction, UndelegateArgs,
 };
 
 /// Builds the undelegation instruction shared by Direct and fraud-proof
@@ -67,6 +67,6 @@ pub fn undelegate(
     Ok(Instruction {
         program_id: crate::ID,
         accounts,
-        data: [DlpV2Instruction::Undelegate.to_vec(), args.encode()?].concat(),
+        data: [DlpInstruction::Undelegate.to_vec(), args.encode()?].concat(),
     })
 }

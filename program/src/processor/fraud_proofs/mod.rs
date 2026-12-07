@@ -1,4 +1,4 @@
-//! Processors for v2 fraud-proof instructions.
+//! Processors for fraud-proof instructions.
 
 mod approve_commitment;
 mod challenger_reveal;

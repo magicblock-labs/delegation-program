@@ -1,18 +1,18 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::legacy::{
-    args::CommitStateFromBufferArgs,
+    args::CommitFinalizeArgs,
     pda::{
-        commit_record_pda_from_delegated_account,
-        commit_state_pda_from_delegated_account,
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account,
         validator_fees_vault_pda_from_validator,
     },
-    state::{CommitRecord, DelegationMetadata},
+    state::DelegationMetadata,
 };
 use solana_program::{hash::Hash, native_token::LAMPORTS_PER_SOL, rent::Rent};
-use solana_program_test::{BanksClient, ProgramTest};
+use solana_program_test::{
+    BanksClient, BanksTransactionResultWithMetadata, ProgramTest,
+};
 use solana_sdk::{
     account::Account,
     pubkey::Pubkey,
@@ -23,92 +23,150 @@ use solana_sdk_ids::system_program;
 
 use crate::fixtures::{
     get_delegation_metadata_data, get_delegation_record_data, DELEGATED_PDA_ID,
-    DELEGATED_PDA_OWNER_ID, TEST_AUTHORITY,
+    TEST_AUTHORITY,
 };
 
-mod fixtures;
-
-const NEW_STATE: [u8; 10] = [0, 1, 2, 9, 9, 9, 6, 7, 8, 9];
-
 #[tokio::test]
-async fn test_commit_new_state_from_buffer() {
+async fn test_commit_finalize_from_buffer_perf() {
     // Setup
-    let (banks, _, authority, blockhash) = setup_program_test_env().await;
+    let new_state = vec![1; 10240];
+
+    let (banks, _, authority, blockhash) =
+        setup_program_test_env(vec![0; 10240], new_state.clone()).await;
+
     let new_account_balance = 1_000_000;
     let state_buffer_pda =
         Pubkey::find_program_address(&[b"state_buffer"], &authority.pubkey()).0;
 
-    let commit_args = CommitStateFromBufferArgs {
-        nonce: 1,
-        allow_undelegation: true,
-        lamports: new_account_balance,
-    };
-
-    // Commit the state for the delegated account
-    let ix = dpi::legacy::instruction_builder::commit_state_from_buffer(
-        authority.pubkey(),
-        DELEGATED_PDA_ID,
-        DELEGATED_PDA_OWNER_ID,
-        state_buffer_pda,
-        commit_args,
-    );
+    let (ix, pdas) =
+        dpi::legacy::instruction_builder::commit_finalize_from_buffer(
+            authority.pubkey(),
+            DELEGATED_PDA_ID,
+            state_buffer_pda,
+            &mut CommitFinalizeArgs {
+                commit_id: 1,
+                allow_undelegation: true.into(),
+                data_is_diff: false.into(),
+                lamports: new_account_balance,
+                bumps: Default::default(),
+                reserved_padding: Default::default(),
+            },
+        );
     let tx = Transaction::new_signed_with_payer(
         &[ix],
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
     );
-    let res = banks.process_transaction(tx).await;
-    println!("{:?}", res);
-    assert!(res.is_ok());
 
-    // Assert the state commitment was created and contains the new state
-    let commit_state_pda =
-        commit_state_pda_from_delegated_account(&DELEGATED_PDA_ID);
-    let commit_state_account =
-        banks.get_account(commit_state_pda).await.unwrap().unwrap();
-    assert_eq!(commit_state_account.data, NEW_STATE.to_vec());
+    // execute CommitFinalize and validate CU performmace
+    {
+        let BanksTransactionResultWithMetadata {
+            result: _,
+            metadata,
+        } = banks.process_transaction_with_metadata(tx).await.unwrap();
 
-    // Check that the commit has enough collateral to finalize the proposed state diff
+        let metadata = metadata.unwrap();
+
+        assertables::assert_lt!(metadata.compute_units_consumed, 1550);
+
+        assert_eq!(
+            metadata.log_messages.len(),
+            3,
+            "CommitFinalize must not log anything in OK scenario"
+        );
+    }
+
     let delegated_account =
         banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
-    assert!(
-        new_account_balance
-            < commit_state_account.lamports + delegated_account.lamports
-    );
+    assert_eq!(delegated_account.data, new_state);
 
-    // Assert the record about the commitment exists
-    let commit_record_pda =
-        commit_record_pda_from_delegated_account(&DELEGATED_PDA_ID);
-    let commit_record_account =
-        banks.get_account(commit_record_pda).await.unwrap().unwrap();
-    let commit_record = CommitRecord::try_from_bytes_with_discriminator(
-        &commit_record_account.data,
-    )
-    .unwrap();
-    assert_eq!(commit_record.account, DELEGATED_PDA_ID);
-    assert_eq!(commit_record.identity, authority.pubkey());
-    assert_eq!(commit_record.nonce, 1);
-
-    let delegation_metadata_pda =
-        delegation_metadata_pda_from_delegated_account(&DELEGATED_PDA_ID);
     let delegation_metadata_account = banks
-        .get_account(delegation_metadata_pda)
+        .get_account(pdas.delegation_metadata)
         .await
         .unwrap()
         .unwrap();
+
     let delegation_metadata =
         DelegationMetadata::try_from_bytes_with_discriminator(
             &delegation_metadata_account.data,
         )
         .unwrap();
+
     assert_eq!(
         delegation_metadata.undelegation_requester,
         dpi::legacy::state::UndelegationRequester::Validator
     );
 }
 
-async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
+#[tokio::test]
+async fn test_commit_finalize_from_buffer_out_of_order() {
+    // Setup
+    let (banks, _, authority, blockhash) =
+        setup_program_test_env(vec![], vec![0, 1, 2, 9, 9, 9, 6, 7, 8, 9])
+            .await;
+
+    let state_buffer_pda =
+        Pubkey::find_program_address(&[b"state_buffer"], &authority.pubkey()).0;
+    let new_account_balance = 1_000_000;
+
+    let (ix, _pdas) =
+        dpi::legacy::instruction_builder::commit_finalize_from_buffer(
+            authority.pubkey(),
+            DELEGATED_PDA_ID,
+            state_buffer_pda,
+            &mut CommitFinalizeArgs {
+                commit_id: 2, // this is the min value which will cause NonceOutOfOrder
+                allow_undelegation: true.into(),
+                data_is_diff: false.into(),
+                lamports: new_account_balance,
+                bumps: Default::default(),
+                reserved_padding: Default::default(),
+            },
+        );
+
+    let tx = Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&authority.pubkey()),
+        &[&authority],
+        blockhash,
+    );
+
+    let BanksTransactionResultWithMetadata { result, metadata } =
+        banks.process_transaction_with_metadata(tx).await.unwrap();
+
+    let metadata = metadata.unwrap();
+
+    let log = metadata
+        .log_messages
+        .iter()
+        .find(|log| log.contains("require"))
+        .unwrap();
+
+    assert_eq!(
+        log,
+        "Program log: require_eq!(args.commit_id, prev_id + 1) failed: 2 == 1"
+    );
+
+    assert!(
+        metadata
+            .log_messages
+            .iter()
+            .any(|log| log.contains("NonceOutOfOrder")),
+        "{:#?}",
+        metadata
+    );
+
+    assert_eq!(
+        result.unwrap_err().to_string(),
+        "Error processing Instruction 0: custom program error: 0xc"
+    );
+}
+
+async fn setup_program_test_env(
+    pda_data: Vec<u8>,
+    pda_new_state: Vec<u8>,
+) -> (BanksClient, Keypair, Keypair, Hash) {
     let mut program_test =
         ProgramTest::new("delegation_program", dpi::ID, None);
     program_test.prefer_bpf(true);
@@ -132,7 +190,7 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         DELEGATED_PDA_ID,
         Account {
             lamports: LAMPORTS_PER_SOL,
-            data: vec![],
+            data: pda_data,
             owner: dpi::id(),
             executable: false,
             rent_epoch: 0,
@@ -181,7 +239,6 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         },
     );
 
-    // Setup a state buffer account
     program_test.add_account(
         Pubkey::find_program_address(
             &[b"state_buffer"],
@@ -190,7 +247,7 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         .0,
         Account {
             lamports: LAMPORTS_PER_SOL,
-            data: NEW_STATE.to_vec(),
+            data: pda_new_state,
             owner: dpi::id(),
             executable: false,
             rent_epoch: 0,

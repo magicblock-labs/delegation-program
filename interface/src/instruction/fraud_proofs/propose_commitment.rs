@@ -11,10 +11,10 @@ use crate::{
         operator_bond_pda, pending_commitment_pda, state_buffer_pda,
         verifier_registry_pda,
     },
-    DlpV2Instruction, ProposeCommitmentArgs,
+    DlpInstruction, ProposeCommitmentArgs,
 };
 
-/// Builds the instruction that proposes one v2 account-state commitment.
+/// Builds the instruction that proposes one account-state commitment.
 pub fn propose_commitment(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
@@ -51,7 +51,7 @@ pub fn propose_commitment(
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            DlpV2Instruction::ProposeCommitment.to_vec(),
+            DlpInstruction::ProposeCommitment.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

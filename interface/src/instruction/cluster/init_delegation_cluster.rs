@@ -7,7 +7,7 @@ use wheels::layout::Encodable;
 
 use crate::{
     pda::{delegation_cluster_pda, surplus_vault_pda, verifier_registry_pda},
-    DlpV2Instruction, InitDelegationClusterArgs,
+    DlpInstruction, InitDelegationClusterArgs,
 };
 
 /// Builds the instruction that creates one delegation cluster.
@@ -38,7 +38,7 @@ pub fn init_delegation_cluster(
         program_id: crate::ID,
         accounts,
         data: [
-            DlpV2Instruction::InitDelegationCluster.to_vec(),
+            DlpInstruction::InitDelegationCluster.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

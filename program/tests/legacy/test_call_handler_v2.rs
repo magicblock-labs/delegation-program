@@ -1,5 +1,3 @@
-#![allow(deprecated)]
-
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
@@ -21,7 +19,7 @@ use solana_program::{
     hash::Hash, instruction::AccountMeta, native_token::LAMPORTS_PER_SOL,
     rent::Rent,
 };
-use solana_program_test::{processor, read_file, BanksClient, ProgramTest};
+use solana_program_test::{read_file, BanksClient, ProgramTest};
 use solana_sdk::{
     account::Account,
     pubkey::Pubkey,
@@ -37,10 +35,8 @@ use crate::fixtures::{
     TEST_AUTHORITY,
 };
 
-mod fixtures;
-
-const COMMIT_HANDLER_DISCRIMINATOR: [u8; 4] = [1, 0, 1, 0];
-const UNDELEGATE_HANDLER_DISCRIMINATOR: [u8; 4] = [1, 0, 2, 0];
+const COMMIT_HANDLER_V2_DISCRIMINATOR: [u8; 4] = [1, 0, 3, 0];
+const UNDELEGATE_HANDLER_V2_DISCRIMINATOR: [u8; 4] = [1, 0, 4, 0];
 
 // Mimic counter from test_delegation program
 #[derive(BorshSerialize, BorshDeserialize)]
@@ -261,11 +257,8 @@ async fn setup_ephemeral_balance(
 }
 
 async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
-    let mut program_test = ProgramTest::new(
-        "delegation_program",
-        dpi::ID,
-        processor!(delegation_program::slow_process_instruction),
-    );
+    let mut program_test =
+        ProgramTest::new("delegation_program", dpi::ID, None);
     program_test.prefer_bpf(true);
 
     let payer = Keypair::new();
@@ -334,9 +327,9 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
     (banks, payer, validator, blockhash)
 }
 
-/// Test call_handler in finalize context
+/// Test call_handler_v2 in finalize context
 #[tokio::test]
-async fn test_finalize_call_handler() {
+async fn test_finalize_call_handler_v2() {
     const PRIZE: u64 = LAMPORTS_PER_SOL / 1000;
 
     let (banks, payer, validator, blockhash) = setup_program_test_env().await;
@@ -346,18 +339,19 @@ async fn test_finalize_call_handler() {
         validator.pubkey(),
         DELEGATED_PDA_ID,
     );
-    let call_handler_ix = dpi::legacy::instruction_builder::call_handler(
+    let call_handler_v2_ix = dpi::legacy::instruction_builder::call_handler_v2(
         validator.pubkey(),
         DELEGATED_PDA_OWNER_ID, // destination program
+        DELEGATED_PDA_OWNER_ID, // source program
         payer.pubkey(),         // escrow authority
         vec![
             AccountMeta::new(transfer_destination.pubkey(), false),
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         CallHandlerArgs {
-            escrow_index: 2, // undelegated escrow index,
+            escrow_index: 2, // undelegated escrow index
             data: [
-                COMMIT_HANDLER_DISCRIMINATOR.to_vec(),
+                COMMIT_HANDLER_V2_DISCRIMINATOR.to_vec(),
                 to_vec(&PRIZE).unwrap(),
             ]
             .concat(),
@@ -365,7 +359,7 @@ async fn test_finalize_call_handler() {
     );
 
     let tx = Transaction::new_signed_with_payer(
-        &[finalize_ix, call_handler_ix],
+        &[finalize_ix, call_handler_v2_ix],
         Some(&validator.pubkey()),
         &[&validator],
         blockhash,
@@ -382,9 +376,9 @@ async fn test_finalize_call_handler() {
     assert_eq!(transfer_destination.lamports, PRIZE);
 }
 
-/// Test call_handler in finalize context
+/// Test call_handler_v2 in undelegate context
 #[tokio::test]
-async fn test_undelegate_call_handler() {
+async fn test_undelegate_call_handler_v2() {
     const PRIZE: u64 = LAMPORTS_PER_SOL / 1000;
 
     let (banks, payer, validator, blockhash) = setup_program_test_env().await;
@@ -400,9 +394,10 @@ async fn test_undelegate_call_handler() {
         DELEGATED_PDA_OWNER_ID,
         validator.pubkey(),
     );
-    let call_handler_ix = dpi::legacy::instruction_builder::call_handler(
+    let call_handler_v2_ix = dpi::legacy::instruction_builder::call_handler_v2(
         validator.pubkey(),
         DELEGATED_PDA_OWNER_ID, // destination program
+        DELEGATED_PDA_OWNER_ID, // source program
         payer.pubkey(),         // escrow authority
         vec![
             AccountMeta::new(transfer_destination.pubkey(), false),
@@ -410,9 +405,9 @@ async fn test_undelegate_call_handler() {
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         CallHandlerArgs {
-            escrow_index: 2, // undelegated escrow index,
+            escrow_index: 2, // undelegated escrow index
             data: [
-                UNDELEGATE_HANDLER_DISCRIMINATOR.to_vec(),
+                UNDELEGATE_HANDLER_V2_DISCRIMINATOR.to_vec(),
                 to_vec(&PRIZE).unwrap(),
             ]
             .concat(),
@@ -420,7 +415,7 @@ async fn test_undelegate_call_handler() {
     );
 
     let tx = Transaction::new_signed_with_payer(
-        &[finalize_ix, undelegate_ix, call_handler_ix],
+        &[finalize_ix, undelegate_ix, call_handler_v2_ix],
         Some(&validator.pubkey()),
         &[&validator],
         blockhash,
@@ -428,9 +423,7 @@ async fn test_undelegate_call_handler() {
 
     let counter_before =
         banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
-    println!("counter before: {:?}", counter_before.data);
     let counter_before = Counter::try_from_slice(&counter_before.data).unwrap();
-    println!("counter before: {}", counter_before.count);
     let res = banks.process_transaction(tx).await;
     assert!(res.is_ok());
 
@@ -449,9 +442,9 @@ async fn test_undelegate_call_handler() {
     assert_eq!(counter_before.count + 2, counter_after.count);
 }
 
-/// Testing call_handler in finalize context with invalid escrow
+/// Testing call_handler_v2 in finalize context with invalid escrow
 #[tokio::test]
-async fn test_finalize_invalid_escrow_call_handler() {
+async fn test_finalize_invalid_escrow_call_handler_v2() {
     // Setup
     let (banks, _, authority, blockhash) = setup_program_test_env().await;
 
@@ -461,18 +454,19 @@ async fn test_finalize_invalid_escrow_call_handler() {
         authority.pubkey(),
         DELEGATED_PDA_ID,
     );
-    let call_handler_ix = dpi::legacy::instruction_builder::call_handler(
+    let call_handler_v2_ix = dpi::legacy::instruction_builder::call_handler_v2(
         authority.pubkey(),
         DELEGATED_PDA_OWNER_ID, // destination program
+        DELEGATED_PDA_OWNER_ID, // source program
         DELEGATED_PDA_ID,
         vec![AccountMeta::new(transfer_destination.pubkey(), false)],
         CallHandlerArgs {
             escrow_index: 0,
-            data: COMMIT_HANDLER_DISCRIMINATOR.to_vec(),
+            data: COMMIT_HANDLER_V2_DISCRIMINATOR.to_vec(),
         },
     );
     let tx = Transaction::new_signed_with_payer(
-        &[finalize_ix, call_handler_ix],
+        &[finalize_ix, call_handler_v2_ix],
         Some(&authority.pubkey()),
         &[&authority],
         blockhash,
@@ -485,7 +479,7 @@ async fn test_finalize_invalid_escrow_call_handler() {
 }
 
 #[tokio::test]
-async fn test_undelegate_invalid_escow_call_handler() {
+async fn test_undelegate_invalid_escrow_call_handler_v2() {
     const PRIZE: u64 = LAMPORTS_PER_SOL / 1000;
 
     let (banks, _, authority, blockhash) = setup_program_test_env().await;
@@ -496,15 +490,16 @@ async fn test_undelegate_invalid_escow_call_handler() {
         authority.pubkey(),
         DELEGATED_PDA_ID,
     );
-    let finalize_call_handler_ix =
-        dpi::legacy::instruction_builder::call_handler(
+    let finalize_call_handler_v2_ix =
+        dpi::legacy::instruction_builder::call_handler_v2(
             authority.pubkey(),
             DELEGATED_PDA_OWNER_ID, // handler program
+            DELEGATED_PDA_OWNER_ID, // source program
             DELEGATED_PDA_ID,
             vec![AccountMeta::new(destination.pubkey(), false)],
             CallHandlerArgs {
                 escrow_index: 0,
-                data: UNDELEGATE_HANDLER_DISCRIMINATOR.to_vec(),
+                data: UNDELEGATE_HANDLER_V2_DISCRIMINATOR.to_vec(),
             },
         );
 
@@ -514,16 +509,17 @@ async fn test_undelegate_invalid_escow_call_handler() {
         DELEGATED_PDA_OWNER_ID,
         authority.pubkey(),
     );
-    let undelegate_call_handler_ix =
-        dpi::legacy::instruction_builder::call_handler(
+    let undelegate_call_handler_v2_ix =
+        dpi::legacy::instruction_builder::call_handler_v2(
             authority.pubkey(),
             DELEGATED_PDA_OWNER_ID, // handler program
+            DELEGATED_PDA_OWNER_ID, // source program
             DELEGATED_PDA_ID,
             vec![AccountMeta::new(destination.pubkey(), false)],
             CallHandlerArgs {
                 escrow_index: 0,
                 data: [
-                    UNDELEGATE_HANDLER_DISCRIMINATOR.to_vec(),
+                    UNDELEGATE_HANDLER_V2_DISCRIMINATOR.to_vec(),
                     to_vec(&PRIZE).unwrap(),
                 ]
                 .concat(),
@@ -532,9 +528,9 @@ async fn test_undelegate_invalid_escow_call_handler() {
     let tx = Transaction::new_signed_with_payer(
         &[
             finalize_ix,
-            finalize_call_handler_ix,
+            finalize_call_handler_v2_ix,
             undelegate_ix,
-            undelegate_call_handler_ix,
+            undelegate_call_handler_v2_ix,
         ],
         Some(&authority.pubkey()),
         &[&authority],

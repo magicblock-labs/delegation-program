@@ -24,7 +24,7 @@ use crate::{
     },
 };
 
-/// Register one verifier for v2 approvals.
+/// Register one verifier for approvals.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` verifier identity and stake payer

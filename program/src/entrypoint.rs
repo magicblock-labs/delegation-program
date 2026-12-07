@@ -1,8 +1,8 @@
 use solana_program::entrypoint;
 
 use crate::{
-    dpi::DlpV2Instruction, error::DlpError, fast_process_instruction,
-    processor, slow_process_instruction,
+    dpi::DlpInstruction, error::DlpError, fast_process_instruction, processor,
+    slow_process_instruction,
 };
 
 entrypoint::custom_heap_default!();
@@ -23,17 +23,21 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
     >(input, &mut accounts);
     let accounts = core::slice::from_raw_parts(accounts.as_ptr() as _, count);
 
-    if let Some((&tag, v2_data)) = data.split_first() {
-        if tag == DlpV2Instruction::CommitFinalize as u8 {
-            return match processor::process_commit_finalize(accounts, v2_data) {
+    if let Some((&tag, instruction_data)) = data.split_first() {
+        if tag == DlpInstruction::CommitFinalize as u8 {
+            return match processor::process_commit_finalize(
+                accounts,
+                instruction_data,
+            ) {
                 Ok(()) => pinocchio::SUCCESS,
                 Err(error) => fast_process_error(error),
             };
         }
 
-        if tag == DlpV2Instruction::CommitFinalizeFromBuffer as u8 {
+        if tag == DlpInstruction::CommitFinalizeFromBuffer as u8 {
             return match processor::process_commit_finalize_from_buffer(
-                accounts, v2_data,
+                accounts,
+                instruction_data,
             ) {
                 Ok(()) => pinocchio::SUCCESS,
                 Err(error) => fast_process_error(error),

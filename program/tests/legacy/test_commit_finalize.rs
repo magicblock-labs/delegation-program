@@ -32,8 +32,6 @@ use crate::fixtures::{
     TEST_AUTHORITY,
 };
 
-mod fixtures;
-
 const ACTION_DATA: &[u8] = b"post-delegation actions";
 
 #[tokio::test]

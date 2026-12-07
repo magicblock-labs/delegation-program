@@ -29,8 +29,6 @@ use crate::fixtures::{
     DELEGATED_PDA_ID, DELEGATED_PDA_OWNER_ID, ON_CURVE_KEYPAIR, TEST_AUTHORITY,
 };
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_commit_finalize_system_account_after_balance_decrease() {
     test_commit_system_account_after_balance_decrease(false, false).await;

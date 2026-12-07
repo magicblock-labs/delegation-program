@@ -27,7 +27,7 @@ use wheels::{
 
 use crate::requires::{require_initialized_pda, require_owned_pda};
 
-/// Apply resolver decision for one v2 challenge.
+/// Apply resolver decision for one challenge.
 ///
 /// Accounts:
 /// 0: `[signer]`           resolver snapshotted in PendingCommitment

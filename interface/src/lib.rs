@@ -17,7 +17,7 @@ pub mod state;
 
 pub use args::*;
 pub use consts::*;
-pub use instruction::DlpV2Instruction;
+pub use instruction::DlpInstruction;
 pub use pda::*;
 pub use state::*;
 

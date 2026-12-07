@@ -22,8 +22,6 @@ use crate::fixtures::{
     DELEGATED_PDA_ID, DELEGATED_PDA_OWNER_ID, TEST_AUTHORITY,
 };
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_finalize_and_undelegate() {
     // Setup

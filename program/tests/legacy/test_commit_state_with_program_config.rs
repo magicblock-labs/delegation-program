@@ -12,7 +12,6 @@ use dpi::legacy::{
     },
     state::{CommitRecord, DelegationMetadata},
 };
-use fixtures::create_program_config_data;
 use solana_program::{hash::Hash, native_token::LAMPORTS_PER_SOL, rent::Rent};
 use solana_program_test::{BanksClient, ProgramTest};
 use solana_sdk::{
@@ -23,11 +22,10 @@ use solana_sdk::{
 use solana_sdk_ids::system_program;
 
 use crate::fixtures::{
-    get_delegation_metadata_data, get_delegation_record_data, DELEGATED_PDA_ID,
-    DELEGATED_PDA_OWNER_ID, TEST_AUTHORITY,
+    create_program_config_data, get_delegation_metadata_data,
+    get_delegation_record_data, DELEGATED_PDA_ID, DELEGATED_PDA_OWNER_ID,
+    TEST_AUTHORITY,
 };
-
-mod fixtures;
 
 #[tokio::test]
 async fn test_commit_new_state_valid_config() {

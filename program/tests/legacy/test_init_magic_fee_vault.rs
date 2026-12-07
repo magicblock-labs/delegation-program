@@ -13,8 +13,6 @@ use solana_sdk_ids::system_program;
 
 use crate::fixtures::TEST_AUTHORITY;
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_init_magic_fee_vault() {
     let (banks, payer, admin, validator, blockhash) =

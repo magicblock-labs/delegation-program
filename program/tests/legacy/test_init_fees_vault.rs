@@ -10,8 +10,6 @@ use solana_sdk::{
 };
 use solana_sdk_ids::system_program;
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_init_fees_vault() {
     // Setup

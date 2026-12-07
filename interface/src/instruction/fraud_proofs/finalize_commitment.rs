@@ -9,10 +9,10 @@ use crate::{
         challenge_pda, legacy_delegation_metadata_pda,
         legacy_delegation_record_pda, pending_commitment_pda, state_buffer_pda,
     },
-    DlpV2Instruction,
+    DlpInstruction,
 };
 
-/// Builds the instruction that finalizes one approved v2 commitment.
+/// Builds the instruction that finalizes one approved commitment.
 pub fn finalize_commitment(
     operator: Pubkey,
     delegation_cluster: Pubkey,
@@ -73,6 +73,6 @@ fn finalize_commitment_with_state_authority(
     Instruction {
         program_id: crate::ID,
         accounts,
-        data: DlpV2Instruction::FinalizeCommitment.to_vec(),
+        data: DlpInstruction::FinalizeCommitment.to_vec(),
     }
 }

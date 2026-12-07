@@ -6,7 +6,7 @@ use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
     pda::{delegation_state_pda, surplus_vault_pda},
-    DlpV2Instruction, ResizeDelegatedAccountArgs,
+    DlpInstruction, ResizeDelegatedAccountArgs,
 };
 
 /// Builds one delegated-account resize step for an upcoming commit.
@@ -25,12 +25,12 @@ pub fn resize_delegated_account(
 ) -> Result<Instruction, DataLayoutError> {
     let data = if let Some(args) = args {
         [
-            DlpV2Instruction::ResizeDelegatedAccount.to_vec(),
+            DlpInstruction::ResizeDelegatedAccount.to_vec(),
             args.encode()?,
         ]
         .concat()
     } else {
-        DlpV2Instruction::ResizeDelegatedAccount.to_vec()
+        DlpInstruction::ResizeDelegatedAccount.to_vec()
     };
 
     Ok(Instruction {

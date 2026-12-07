@@ -6,7 +6,7 @@ use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
     pda::{pending_commitment_pda_with_bump, state_buffer_pda_with_bump},
-    CloseStateBufferArgs, DlpV2Instruction,
+    CloseStateBufferArgs, DlpInstruction,
 };
 
 /// Builds an instruction that closes one StateBuffer.
@@ -31,7 +31,7 @@ pub fn close_state_buffer(
             AccountMeta::new_readonly(pending_commitment, false),
         ],
         data: [
-            DlpV2Instruction::CloseStateBuffer.to_vec(),
+            DlpInstruction::CloseStateBuffer.to_vec(),
             CloseStateBufferArgs {
                 commit_seq,
                 state_buffer_bump,

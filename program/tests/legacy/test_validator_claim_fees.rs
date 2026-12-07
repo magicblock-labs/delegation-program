@@ -15,8 +15,6 @@ use solana_sdk_ids::system_program;
 
 use crate::fixtures::TEST_AUTHORITY;
 
-mod fixtures;
-
 #[tokio::test]
 async fn test_validator_claim_fees() {
     // Setup

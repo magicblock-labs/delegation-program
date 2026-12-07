@@ -5,9 +5,9 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{pda::operator_bond_pda, DlpV2Instruction, RegisterOperatorArgs};
+use crate::{pda::operator_bond_pda, DlpInstruction, RegisterOperatorArgs};
 
-/// Builds the instruction that registers one operator for v2 commitments.
+/// Builds the instruction that registers one operator for commitments.
 pub fn register_operator(
     current_validator: Pubkey,
     config_authority: Pubkey,
@@ -24,7 +24,7 @@ pub fn register_operator(
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            DlpV2Instruction::RegisterOperator.to_vec(),
+            DlpInstruction::RegisterOperator.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),
