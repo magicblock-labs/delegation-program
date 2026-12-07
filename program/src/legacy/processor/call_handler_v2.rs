@@ -9,7 +9,7 @@ use crate::{
         ephemeral_balance_seeds_from_payer,
         processor::utils::loaders::{
             load_initialized_validator_fees_vault, load_owned_pda, load_pda,
-            load_signer,
+            load_signer, load_uninitialized_account,
         },
     },
     solana_program::{
@@ -127,5 +127,7 @@ pub fn process_call_handler_v2(
         &handler_instruction,
         &handler_accounts,
         &[&escrow_signer_seeds],
-    )
+    )?;
+
+    load_uninitialized_account(escrow_account, true, "escrow")
 }

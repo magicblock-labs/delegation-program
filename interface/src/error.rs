@@ -191,17 +191,22 @@ pub enum DlpError {
     #[error("Owner program requested undelegation")]
     OwnerRequestedUndelegation = 55,
 
+    #[error(
+        "Validator account must remain a data-less system account after CPI"
+    )]
+    InvalidValidatorAccountAfterCPI = 56,
+
     #[error("Account data is too large for one-step undelegation")]
-    AccountDataTooLargeForUndelegation = 56,
+    AccountDataTooLargeForUndelegation = 57,
 
     #[error("Invalid StateBuffer rent payer")]
-    InvalidStateBufferRentPayer = 57,
+    InvalidStateBufferRentPayer = 58,
 
     #[error("StateBuffer is still required by a live commitment")]
-    StateBufferInUse = 58,
+    StateBufferInUse = 59,
 
     #[error("Cluster surplus vault cannot cover the requested balance")]
-    InsufficientSurplusVaultBalance = 59,
+    InsufficientSurplusVaultBalance = 60,
 
     #[error("An infallible error is encountered possibly due to logic error")]
     InfallibleError = 100,

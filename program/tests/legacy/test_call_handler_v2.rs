@@ -16,17 +16,20 @@ use dpi::{
     },
 };
 use solana_program::{
-    hash::Hash, instruction::AccountMeta, native_token::LAMPORTS_PER_SOL,
-    rent::Rent,
+    account_info::AccountInfo, entrypoint::ProgramResult, hash::Hash,
+    instruction::AccountMeta, native_token::LAMPORTS_PER_SOL, program::invoke,
+    program_error::ProgramError, rent::Rent,
 };
-use solana_program_test::{read_file, BanksClient, ProgramTest};
+use solana_program_test::{processor, read_file, BanksClient, ProgramTest};
 use solana_sdk::{
     account::Account,
+    instruction::InstructionError,
     pubkey::Pubkey,
     signature::{Keypair, Signer},
-    transaction::Transaction,
+    transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
+use solana_system_interface::instruction as system_instruction;
 
 use crate::fixtures::{
     create_delegation_metadata_data, create_delegation_record_data,
@@ -541,4 +544,149 @@ async fn test_undelegate_invalid_escrow_call_handler_v2() {
         .unwrap_err()
         .to_string()
         .contains("Invalid account owner"));
+}
+
+#[derive(Clone, Copy)]
+enum EscrowMutation {
+    Assign,
+    Allocate,
+}
+
+#[tokio::test]
+async fn test_call_handler_v2_rejects_modified_escrow_owner() {
+    assert_call_handler_v2_rejects_escrow_mutation(EscrowMutation::Assign)
+        .await;
+}
+
+#[tokio::test]
+async fn test_call_handler_v2_rejects_modified_escrow_data() {
+    assert_call_handler_v2_rejects_escrow_mutation(EscrowMutation::Allocate)
+        .await;
+}
+
+async fn assert_call_handler_v2_rejects_escrow_mutation(
+    mutation: EscrowMutation,
+) {
+    let escrow_authority = Keypair::new().pubkey();
+    let escrow_pda = ephemeral_balance_pda_from_payer(&escrow_authority, 0);
+
+    let mut program_test = ProgramTest::default();
+    program_test.prefer_bpf(true);
+    program_test.add_program("delegation_program", dpi::ID, None);
+    program_test.prefer_bpf(false);
+    program_test.add_program(
+        "callback-handler",
+        DELEGATED_PDA_OWNER_ID,
+        match mutation {
+            EscrowMutation::Assign => processor!(handler_assign_escrow),
+            EscrowMutation::Allocate => processor!(handler_allocate_escrow),
+        },
+    );
+    program_test.prefer_bpf(true);
+
+    let validator = crate::fixtures::keypair_from_bytes(&TEST_AUTHORITY);
+    program_test.add_account(
+        validator.pubkey(),
+        Account {
+            lamports: 10 * LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        validator_fees_vault_pda_from_validator(&validator.pubkey()),
+        Account {
+            lamports: LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: dpi::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+    program_test.add_account(
+        escrow_pda,
+        Account {
+            lamports: LAMPORTS_PER_SOL,
+            data: vec![],
+            owner: system_program::id(),
+            executable: false,
+            rent_epoch: 0,
+        },
+    );
+
+    let (banks, _, blockhash) = program_test.start().await;
+    let ix = dpi::legacy::instruction_builder::call_handler_v2(
+        validator.pubkey(),
+        DELEGATED_PDA_OWNER_ID,
+        Pubkey::new_unique(),
+        escrow_authority,
+        vec![AccountMeta::new_readonly(system_program::id(), false)],
+        CallHandlerArgs {
+            escrow_index: 0,
+            data: vec![],
+        },
+    );
+    let tx = Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&validator.pubkey()),
+        &[&validator],
+        blockhash,
+    );
+
+    let err = banks.process_transaction(tx).await.unwrap_err().unwrap();
+    let expected = match mutation {
+        EscrowMutation::Assign => InstructionError::InvalidAccountOwner,
+        EscrowMutation::Allocate => InstructionError::AccountAlreadyInitialized,
+    };
+    assert_eq!(err, TransactionError::InstructionError(0, expected));
+
+    let escrow_after = banks.get_account(escrow_pda).await.unwrap().unwrap();
+    assert_eq!(escrow_after.owner, system_program::id());
+    assert!(escrow_after.data.is_empty());
+}
+
+fn handler_assign_escrow(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    _data: &[u8],
+) -> ProgramResult {
+    mutate_escrow(program_id, accounts, EscrowMutation::Assign)
+}
+
+fn handler_allocate_escrow(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    _data: &[u8],
+) -> ProgramResult {
+    mutate_escrow(program_id, accounts, EscrowMutation::Allocate)
+}
+
+fn mutate_escrow(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    mutation: EscrowMutation,
+) -> ProgramResult {
+    let system_program_account = accounts
+        .iter()
+        .find(|a| *a.key == system_program::id())
+        .ok_or(ProgramError::NotEnoughAccountKeys)?;
+    let escrow_account = accounts
+        .iter()
+        .find(|a| a.is_signer)
+        .ok_or(ProgramError::MissingRequiredSignature)?;
+
+    let ix = match mutation {
+        EscrowMutation::Assign => {
+            system_instruction::assign(escrow_account.key, program_id)
+        }
+        EscrowMutation::Allocate => {
+            system_instruction::allocate(escrow_account.key, 1)
+        }
+    };
+    invoke(
+        &ix,
+        &[escrow_account.clone(), system_program_account.clone()],
+    )
 }
