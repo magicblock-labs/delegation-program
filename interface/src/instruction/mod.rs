@@ -33,8 +33,8 @@ pub enum Instruction {
     ChallengerReveal = 110,
     /// Applies resolver decision for a challenge.
     ResolveDispute = 111,
-    /// Delegates one or more accounts to one delegation cluster.
-    Delegate = 112,
+    /// Delegates accounts using payload bytes carried in instruction data.
+    DelegateInline = 112,
     /// Applies prepared inline state through the parallel Direct-cluster hot path.
     CommitFinalize = 113,
     /// Applies a prepared StateBuffer through the parallel Direct-cluster hot path.
@@ -45,6 +45,8 @@ pub enum Instruction {
     Undelegate = 116,
     /// Closes a state buffer and returns its rent to the stored payer.
     CloseStateBuffer = 117,
+    /// Delegates accounts using payload bytes staged in a source account.
+    DelegateStaged = 118,
 }
 
 impl Instruction {

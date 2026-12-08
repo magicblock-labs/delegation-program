@@ -14,7 +14,7 @@ use pinocchio::{
 };
 use wheels::{
     layout::Decodable, require, require_eq, require_eq_keys, require_ge,
-    require_n_accounts_with_optionals, require_owned_by, require_signer,
+    require_owned_by, require_signer,
 };
 
 use crate::{
@@ -28,51 +28,30 @@ use crate::{
     requires::StandardCtx,
 };
 
-/// Delegate one or more accounts to one delegation cluster.
-///
-/// Accounts:
-/// 0: `[signer, writable]` delegation-state rent payer
-/// 1: `[]`                 original owner program
-/// 2: `[]`                 DelegationCluster PDA
-/// 3: `[writable]`         cluster protocol fee vault
-/// 4: `[writable]`         cluster SurplusVault PDA
-/// 5: `[]`                 shared source buffer
-/// 6: `[]`                 system program, required by system CPI
-///
-/// The following account pair is repeated for each delegated account:
-/// - `[signer, writable]` delegated account, signed by its owner program
-/// - `[writable]`         DelegationState PDA
-///
-/// The source buffer contains each delegated account's bytes contiguously in
-/// the same order as the account pairs. Its complete data must be consumed.
-///
-/// In the normal owner-program CPI flow, each delegated PDA needs one signer-seed
-/// group passed to `invoke_signed`. Solana accepts at most 16 PDA signer-seed
-/// groups per CPI, so one such invocation can delegate at most 16 PDA accounts.
-/// Transaction signers whose signer privilege is forwarded into the CPI do not
-/// consume these groups, so this is not an on-chain Delegate entry limit. Other
-/// transaction limits may reduce the practical batch size.
-#[inline(never)]
-pub fn process_delegate(
-    accounts: &[AccountView],
-    data: &[u8],
+pub(crate) struct DelegateAccounts<'a> {
+    pub(crate) payer: &'a AccountView,
+    pub(crate) original_owner: &'a AccountView,
+    pub(crate) delegation_cluster: &'a AccountView,
+    pub(crate) protocol_fee_vault: &'a AccountView,
+    pub(crate) surplus_vault: &'a AccountView,
+}
+
+#[inline(always)]
+pub(crate) fn process_delegate(
+    accounts: DelegateAccounts<'_>,
+    account_pairs: &[AccountView],
+    mut remaining_payload: &[u8],
 ) -> ProgramResult {
-    let (
-        [
-            payer, // force multi-line
-            original_owner,
-            delegation_cluster,
-            protocol_fee_vault,
-            surplus_vault,
-            source_buffer,
-            _system_program,
-        ],
-        account_pairs,
-    ) = require_n_accounts_with_optionals!(accounts, 7);
+    let DelegateAccounts {
+        payer,
+        original_owner,
+        delegation_cluster,
+        protocol_fee_vault,
+        surplus_vault,
+    } = accounts;
 
     require_signer!(payer);
 
-    require!(data.is_empty(), ProgramError::InvalidInstructionData);
     require!(
         !account_pairs.is_empty(),
         ProgramError::InvalidInstructionData
@@ -130,27 +109,14 @@ pub fn process_delegate(
     //   authorized the delegation. That authority can also choose the program
     //   to which the account will later be returned;
     //
-    // - source-buffer address, owner, and writability: the authorized owner can
+    // - staged-source address, owner, and writability: the authorized owner can
     //   choose arbitrary account bytes before delegation, so authenticating
     //   where those same bytes were staged grants no extra security. Delegate
-    //   only reads the buffer and requires its complete payload to be consumed.
+    //   requires the selected payload to be consumed completely.
     //
     // The delegated account must still be a signer owned by DLP, and the
     // canonical DelegationState is still derived and validated below. Any check
     // not listed here must not be assumed safe to omit.
-
-    // When the delegated accounts have no data, the source buffer must be
-    // empty, so callers may pass the empty payer itself as the source buffer.
-    // In that case, do not borrow it across state creation, where the payer is
-    // passed writable to the System Program CPI.
-    let source_buffer_data = if source_buffer.is_data_empty() {
-        None
-    } else {
-        Some(source_buffer.try_borrow()?)
-    };
-    let mut remaining_source = source_buffer_data
-        .as_ref()
-        .map_or(&[][..], |data| data.as_ref());
 
     for account_pair in account_pairs.chunks_exact(2) {
         let [delegated_account, delegation_state] = account_pair else {
@@ -246,7 +212,7 @@ pub fn process_delegate(
         state.resize_args_mut().set(None)?;
 
         let Some((account_data, source_tail)) =
-            remaining_source.split_at_checked(delegated_account.data_len())
+            remaining_payload.split_at_checked(delegated_account.data_len())
         else {
             return Err(ProgramError::InvalidAccountData);
         };
@@ -255,14 +221,14 @@ pub fn process_delegate(
                 .try_borrow_mut()?
                 .copy_from_slice(account_data);
         }
-        remaining_source = source_tail;
+        remaining_payload = source_tail;
 
         delegated_account.lamports_decrement_by(surplus_lamports)?;
         surplus_vault.lamports_increment_by(surplus_lamports)?;
     }
 
     require!(
-        remaining_source.is_empty(),
+        remaining_payload.is_empty(),
         ProgramError::InvalidAccountData
     );
 

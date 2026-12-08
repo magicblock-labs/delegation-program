@@ -9,15 +9,67 @@ use crate::pda::{
     delegation_state_pda, protocol_fees_vault_pda, surplus_vault_pda,
 };
 
-/// Builds an instruction that delegates one account to a cluster.
-pub fn delegate(
+/// Maximum payload carried by `DelegateInline` after its one-byte tag.
+pub const MAX_INLINE_DELEGATE_PAYLOAD_LEN: usize = 10 * 1024 - 1;
+
+/// Builds an inline instruction that delegates one account to a cluster.
+pub fn delegate_inline(
+    payer: Pubkey,
+    original_owner: Pubkey,
+    delegation_cluster: Pubkey,
+    delegated_account: Pubkey,
+    payload: &[u8],
+) -> Result<Instruction, DataLayoutError> {
+    delegate_many_inline(
+        payer,
+        original_owner,
+        delegation_cluster,
+        vec![delegated_account],
+        payload,
+    )
+}
+
+/// Builds an inline instruction that atomically delegates multiple accounts.
+///
+/// In the normal owner-program CPI flow, each delegated PDA needs one signer-seed
+/// group passed to `invoke_signed`. Solana accepts at most 16 PDA signer-seed
+/// groups per CPI, so one such invocation can delegate at most 16 PDA accounts.
+/// Transaction signers whose signer privilege is forwarded into the CPI do not
+/// consume these groups, so this is not an on-chain Delegate entry limit. Other
+/// transaction limits may reduce the practical batch size.
+pub fn delegate_many_inline(
+    payer: Pubkey,
+    original_owner: Pubkey,
+    delegation_cluster: Pubkey,
+    delegated_accounts: Vec<Pubkey>,
+    payload: &[u8],
+) -> Result<Instruction, DataLayoutError> {
+    if payload.len() > MAX_INLINE_DELEGATE_PAYLOAD_LEN {
+        return Err(DataLayoutError::InvalidDataLength);
+    }
+
+    let mut data = Vec::with_capacity(1 + payload.len());
+    data.push(crate::Instruction::DelegateInline as u8);
+    data.extend_from_slice(payload);
+    delegate_many(
+        payer,
+        original_owner,
+        delegation_cluster,
+        None,
+        delegated_accounts,
+        data,
+    )
+}
+
+/// Builds a staged instruction that delegates one account to a cluster.
+pub fn delegate_staged(
     payer: Pubkey,
     original_owner: Pubkey,
     delegation_cluster: Pubkey,
     source_buffer: Pubkey,
     delegated_account: Pubkey,
 ) -> Result<Instruction, DataLayoutError> {
-    delegate_many(
+    delegate_many_staged(
         payer,
         original_owner,
         delegation_cluster,
@@ -26,26 +78,39 @@ pub fn delegate(
     )
 }
 
-/// Builds an instruction that atomically delegates multiple accounts to a cluster.
-///
-/// In the normal owner-program CPI flow, each delegated PDA needs one signer-seed
-/// group passed to `invoke_signed`. Solana accepts at most 16 PDA signer-seed
-/// groups per CPI, so one such invocation can delegate at most 16 PDA accounts.
-/// Transaction signers whose signer privilege is forwarded into the CPI do not
-/// consume these groups, so this is not an on-chain Delegate entry limit. Other
-/// transaction limits may reduce the practical batch size.
-pub fn delegate_many(
+/// Builds a staged instruction that atomically delegates multiple accounts.
+pub fn delegate_many_staged(
     payer: Pubkey,
     original_owner: Pubkey,
     delegation_cluster: Pubkey,
     source_buffer: Pubkey,
     delegated_accounts: Vec<Pubkey>,
 ) -> Result<Instruction, DataLayoutError> {
+    delegate_many(
+        payer,
+        original_owner,
+        delegation_cluster,
+        Some(source_buffer),
+        delegated_accounts,
+        crate::Instruction::DelegateStaged.to_vec(),
+    )
+}
+
+fn delegate_many(
+    payer: Pubkey,
+    original_owner: Pubkey,
+    delegation_cluster: Pubkey,
+    source_buffer: Option<Pubkey>,
+    delegated_accounts: Vec<Pubkey>,
+    data: Vec<u8>,
+) -> Result<Instruction, DataLayoutError> {
     if delegated_accounts.is_empty() {
         return Err(DataLayoutError::InvalidDataLength);
     }
 
-    let mut accounts = Vec::with_capacity(7 + 2 * delegated_accounts.len());
+    let mut accounts = Vec::with_capacity(
+        6 + usize::from(source_buffer.is_some()) + 2 * delegated_accounts.len(),
+    );
     accounts.push(AccountMeta::new(payer, true));
     accounts.push(AccountMeta::new_readonly(original_owner, false));
     accounts.push(AccountMeta::new_readonly(delegation_cluster, false));
@@ -54,7 +119,9 @@ pub fn delegate_many(
         surplus_vault_pda(&delegation_cluster),
         false,
     ));
-    accounts.push(AccountMeta::new_readonly(source_buffer, false));
+    if let Some(source_buffer) = source_buffer {
+        accounts.push(AccountMeta::new_readonly(source_buffer, false));
+    }
     accounts.push(AccountMeta::new_readonly(system_program::id(), false));
 
     for delegated_account in delegated_accounts {
@@ -69,6 +136,6 @@ pub fn delegate_many(
     Ok(Instruction {
         program_id: crate::ID,
         accounts,
-        data: dpi::Instruction::Delegate.to_vec(),
+        data,
     })
 }
