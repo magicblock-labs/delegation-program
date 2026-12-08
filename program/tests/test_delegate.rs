@@ -46,6 +46,7 @@ const SECOND_DELEGATED_ACCOUNT_SURPLUS: u64 = 0;
 
 struct DelegateTestAccount {
     address: Pubkey,
+    source_buffer: Pubkey,
     buffer_data: &'static [u8],
     opening_lamports: u64,
 }
@@ -54,6 +55,9 @@ struct DelegateTestContext {
     banks: BanksClient,
     payer: Keypair,
     accounts: Vec<DelegateTestAccount>,
+    batch_source_buffer: Pubkey,
+    short_source_buffer: Pubkey,
+    trailing_source_buffer: Pubkey,
     delegation_cluster: Pubkey,
     protocol_fee_vault: Pubkey,
     surplus_vault: Pubkey,
@@ -160,6 +164,7 @@ async fn test_delegate_rejects_noncanonical_delegation_state() {
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
+        delegated.source_buffer,
         delegated.address,
     )
     .unwrap();
@@ -203,6 +208,7 @@ async fn test_delegate_delegates_multiple_accounts_atomically() {
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
+        context.batch_source_buffer,
         context
             .accounts
             .iter()
@@ -279,6 +285,7 @@ async fn test_delegate_rolls_back_batch_when_one_entry_is_invalid() {
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
+        context.batch_source_buffer,
         context
             .accounts
             .iter()
@@ -288,7 +295,7 @@ async fn test_delegate_rolls_back_batch_when_one_entry_is_invalid() {
     .unwrap();
     // Replace the second canonical DelegationState with an unrelated account
     // so the first entry succeeds before the second entry fails.
-    instruction.accounts[11].pubkey = context.accounts[0].address;
+    instruction.accounts[10].pubkey = context.accounts[0].address;
 
     let result = submit_instruction(&context, instruction).await;
     assert!(
@@ -337,19 +344,14 @@ async fn test_delegate_accepts_owner_selected_source_buffer() {
     let context = setup_delegate_test().await;
     let delegated = &context.accounts[0];
     let source = &context.accounts[1];
-    let source_buffer = Pubkey::find_program_address(
-        &[DELEGATE_BUFFER_TAG, source.address.as_ref()],
-        &OWNER_PROGRAM_ID,
-    )
-    .0;
-    let mut instruction = delegate(
+    let instruction = delegate(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
+        source.source_buffer,
         delegated.address,
     )
     .unwrap();
-    instruction.accounts[7].pubkey = source_buffer;
 
     assert!(submit_instruction(&context, instruction).await.is_ok());
     let delegated_account = context
@@ -374,10 +376,11 @@ async fn test_delegate_rejects_wrong_protocol_fee_vault() {
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
+        delegated.source_buffer,
         delegated.address,
     )
     .unwrap();
-    instruction.accounts[4].pubkey = context.accounts[1].address;
+    instruction.accounts[3].pubkey = context.accounts[1].address;
 
     let result = submit_instruction(&context, instruction).await;
     assert!(
@@ -411,12 +414,13 @@ async fn test_delegate_rejects_empty_batch() {
             AccountMeta::new(context.payer.pubkey(), true),
             AccountMeta::new_readonly(OWNER_PROGRAM_ID, false),
             AccountMeta::new_readonly(context.delegation_cluster, false),
-            AccountMeta::new_readonly(system_program::id(), false),
             AccountMeta::new(context.protocol_fee_vault, false),
             AccountMeta::new(
                 surplus_vault_pda(&context.delegation_cluster),
                 false,
             ),
+            AccountMeta::new_readonly(context.batch_source_buffer, false),
+            AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: dpi::Instruction::Delegate.to_vec(),
     };
@@ -437,13 +441,14 @@ async fn test_delegate_rejects_empty_batch() {
 }
 
 #[tokio::test]
-async fn test_delegate_rejects_incomplete_account_triplet() {
+async fn test_delegate_rejects_incomplete_account_pair() {
     let context = setup_delegate_test().await;
     let delegated = &context.accounts[0];
     let mut instruction = delegate(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
+        delegated.source_buffer,
         delegated.address,
     )
     .unwrap();
@@ -462,6 +467,42 @@ async fn test_delegate_rejects_incomplete_account_triplet() {
         ),
         "unexpected result: {result:?}"
     );
+}
+
+#[tokio::test]
+async fn test_delegate_requires_complete_source_buffer_consumption() {
+    let context = setup_delegate_test().await;
+
+    for source_buffer in
+        [context.short_source_buffer, context.trailing_source_buffer]
+    {
+        let instruction = delegate_many(
+            context.payer.pubkey(),
+            OWNER_PROGRAM_ID,
+            context.delegation_cluster,
+            source_buffer,
+            context
+                .accounts
+                .iter()
+                .map(|account| account.address)
+                .collect(),
+        )
+        .unwrap();
+
+        let result = submit_instruction(&context, instruction).await;
+        assert!(
+            matches!(
+                &result,
+                Err(BanksClientError::TransactionError(
+                    TransactionError::InstructionError(
+                        0,
+                        InstructionError::InvalidAccountData
+                    )
+                ))
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -531,6 +572,8 @@ async fn test_delegate_funds_empty_zero_lamport_account_before_recording_state()
             payer.pubkey(),
             system_program::id(),
             delegation_cluster,
+            // An empty payload needs no separate source-buffer account.
+            payer.pubkey(),
             delegated_account.pubkey(),
         )
         .unwrap(),
@@ -625,11 +668,41 @@ async fn setup_delegate_test() -> DelegateTestContext {
         );
         delegated_accounts.push(DelegateTestAccount {
             address,
+            source_buffer: delegate_buffer,
             buffer_data,
             opening_lamports: Rent::default()
                 .minimum_balance(buffer_data.len())
                 + surplus,
         });
+    }
+    let batch_data: Vec<_> = delegated_accounts
+        .iter()
+        .flat_map(|account| account.buffer_data.iter().copied())
+        .collect();
+    let batch_source_buffer = Pubkey::new_unique();
+    let short_source_buffer = Pubkey::new_unique();
+    let trailing_source_buffer = Pubkey::new_unique();
+    for (address, data) in [
+        (batch_source_buffer, batch_data.clone()),
+        (
+            short_source_buffer,
+            batch_data[..batch_data.len() - 1].to_vec(),
+        ),
+        (
+            trailing_source_buffer,
+            batch_data.iter().copied().chain([0]).collect(),
+        ),
+    ] {
+        program_test.add_account(
+            address,
+            Account {
+                lamports: Rent::default().minimum_balance(data.len()),
+                data,
+                owner: OWNER_PROGRAM_ID,
+                executable: false,
+                rent_epoch: 0,
+            },
+        );
     }
     program_test.add_account(
         config_authority.pubkey(),
@@ -657,6 +730,9 @@ async fn setup_delegate_test() -> DelegateTestContext {
         banks,
         payer,
         accounts: delegated_accounts,
+        batch_source_buffer,
+        short_source_buffer,
+        trailing_source_buffer,
         delegation_cluster,
         protocol_fee_vault,
         surplus_vault,
@@ -673,6 +749,12 @@ async fn submit_delegate(
             context.payer.pubkey(),
             OWNER_PROGRAM_ID,
             context.delegation_cluster,
+            context
+                .accounts
+                .iter()
+                .find(|account| account.address == delegated_account)
+                .unwrap()
+                .source_buffer,
             delegated_account,
         )
         .unwrap(),
@@ -685,7 +767,7 @@ async fn submit_instruction(
     inner: Instruction,
 ) -> Result<(), solana_program_test::BanksClientError> {
     let mut accounts = inner.accounts;
-    for index in (6..accounts.len()).step_by(3) {
+    for index in (7..accounts.len()).step_by(2) {
         accounts[index].is_signer = false;
     }
     accounts.push(AccountMeta::new_readonly(dpi::id(), false));
@@ -713,7 +795,7 @@ fn owner_program_processor(
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let [_payer, original_owner, _delegation_cluster, _system_program, _protocol_fee_vault, _surplus_vault, account_triplets @ ..] =
+    let [_payer, original_owner, _delegation_cluster, _protocol_fee_vault, _surplus_vault, _source_buffer, _system_program, account_pairs @ ..] =
         instruction_accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -724,7 +806,7 @@ fn owner_program_processor(
 
     let mut metas = Vec::with_capacity(instruction_accounts.len());
     for (index, account) in instruction_accounts.iter().enumerate() {
-        let is_signer = index == 0 || (index >= 6 && (index - 6) % 3 == 0);
+        let is_signer = index == 0 || (index >= 7 && (index - 7) % 2 == 0);
         metas.push(if account.is_writable {
             AccountMeta::new(*account.key, is_signer)
         } else {
@@ -754,8 +836,8 @@ fn owner_program_processor(
     let second_account =
         Pubkey::create_program_address(&second_signer, program_id)?;
     let mut signers: Vec<&[&[u8]]> = Vec::new();
-    for account_triplet in account_triplets.chunks(3) {
-        let Some(delegated_account) = account_triplet.first() else {
+    for account_pair in account_pairs.chunks(2) {
+        let Some(delegated_account) = account_pair.first() else {
             continue;
         };
         if delegated_account.key == &first_account {

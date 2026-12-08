@@ -5,9 +5,8 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::DataLayoutError;
 
-use crate::{
-    legacy::pda::DELEGATE_BUFFER_TAG,
-    pda::{delegation_state_pda, protocol_fees_vault_pda, surplus_vault_pda},
+use crate::pda::{
+    delegation_state_pda, protocol_fees_vault_pda, surplus_vault_pda,
 };
 
 /// Builds an instruction that delegates one account to a cluster.
@@ -15,12 +14,14 @@ pub fn delegate(
     payer: Pubkey,
     original_owner: Pubkey,
     delegation_cluster: Pubkey,
+    source_buffer: Pubkey,
     delegated_account: Pubkey,
 ) -> Result<Instruction, DataLayoutError> {
     delegate_many(
         payer,
         original_owner,
         delegation_cluster,
+        source_buffer,
         vec![delegated_account],
     )
 }
@@ -37,34 +38,30 @@ pub fn delegate_many(
     payer: Pubkey,
     original_owner: Pubkey,
     delegation_cluster: Pubkey,
+    source_buffer: Pubkey,
     delegated_accounts: Vec<Pubkey>,
 ) -> Result<Instruction, DataLayoutError> {
     if delegated_accounts.is_empty() {
         return Err(DataLayoutError::InvalidDataLength);
     }
 
-    let mut accounts = Vec::with_capacity(6 + 3 * delegated_accounts.len());
+    let mut accounts = Vec::with_capacity(7 + 2 * delegated_accounts.len());
     accounts.push(AccountMeta::new(payer, true));
     accounts.push(AccountMeta::new_readonly(original_owner, false));
     accounts.push(AccountMeta::new_readonly(delegation_cluster, false));
-    accounts.push(AccountMeta::new_readonly(system_program::id(), false));
     accounts.push(AccountMeta::new(protocol_fees_vault_pda(), false));
     accounts.push(AccountMeta::new(
         surplus_vault_pda(&delegation_cluster),
         false,
     ));
+    accounts.push(AccountMeta::new_readonly(source_buffer, false));
+    accounts.push(AccountMeta::new_readonly(system_program::id(), false));
 
     for delegated_account in delegated_accounts {
-        let delegate_buffer = Pubkey::find_program_address(
-            &[DELEGATE_BUFFER_TAG, delegated_account.as_ref()],
-            &original_owner,
-        )
-        .0;
         let delegation_state = delegation_state_pda(&delegated_account);
 
         accounts.extend_from_slice(&[
             AccountMeta::new(delegated_account, true),
-            AccountMeta::new_readonly(delegate_buffer, false),
             AccountMeta::new(delegation_state, false),
         ]);
     }
