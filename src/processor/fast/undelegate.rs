@@ -20,8 +20,9 @@ use crate::{
     },
     error::DlpError,
     pda,
-    processor::fast::utils::pda::{
-        close_pda, close_pda_with_fees, create_pda, AccountSpace,
+    processor::fast::utils::{
+        pda::{close_pda, close_pda_with_fees, create_pda, AccountSpace},
+        LamportsOperation,
     },
     require_n_accounts_with_optionals,
     requires::{
@@ -431,17 +432,10 @@ pub(crate) fn process_undelegation_with_cpi(
             .checked_sub(delegated_account_min_rent)
             .ok_or(DlpError::Overflow)?;
 
-    delegation_record_account.set_lamports(
-        payer_lamports_after_cpi
-            .checked_sub(delegated_account_extra_lamports)
-            .ok_or(DlpError::Overflow)?,
-    );
-    delegated_account.set_lamports(
-        delegated_account
-            .lamports()
-            .checked_add(delegated_account_extra_lamports)
-            .ok_or(DlpError::Overflow)?,
-    );
+    delegation_record_account
+        .lamports_decrement_by(delegated_account_extra_lamports)?;
+    delegated_account
+        .lamports_increment_by(delegated_account_extra_lamports)?;
     Ok(())
 }
 
