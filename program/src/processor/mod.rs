@@ -54,7 +54,7 @@ pub fn process_instruction(
             process_challenger_reveal(accounts, data)
         }
         Instruction::ResolveDispute => process_resolve_dispute(accounts, data),
-        Instruction::Delegate => process_delegate(accounts, data),
+        Instruction::DelegateInline => process_delegate_inline(accounts, data),
         Instruction::CommitFinalize => process_commit_finalize(accounts, data),
         Instruction::CommitFinalizeFromBuffer => {
             process_commit_finalize_from_buffer(accounts, data)
@@ -66,5 +66,6 @@ pub fn process_instruction(
         Instruction::CloseStateBuffer => {
             process_close_state_buffer(accounts, data)
         }
+        Instruction::DelegateStaged => process_delegate_staged(accounts, data),
     }
 }

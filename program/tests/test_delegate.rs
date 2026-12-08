@@ -1,7 +1,10 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction::{delegate, delegate_many},
+    instruction::{
+        delegate_inline, delegate_many_inline, delegate_many_staged,
+        delegate_staged, MAX_INLINE_DELEGATE_PAYLOAD_LEN,
+    },
     legacy::pda::{fees_vault_pda, DELEGATE_BUFFER_TAG},
     pda::{delegation_state_pda, surplus_vault_pda, DELEGATION_STATE_SEED},
     DelegationState, UndelegationRequester, DELEGATION_FEE_LAMPORTS,
@@ -160,7 +163,7 @@ async fn test_delegate_rejects_noncanonical_delegation_state() {
         })
         .expect("another valid DelegationState bump");
 
-    let mut instruction = delegate(
+    let mut instruction = delegate_staged(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
@@ -204,16 +207,21 @@ async fn test_delegate_delegates_multiple_accounts_atomically() {
         .get_balance(context.surplus_vault)
         .await
         .unwrap();
-    let instruction = delegate_many(
+    let payload: Vec<_> = context
+        .accounts
+        .iter()
+        .flat_map(|account| account.buffer_data.iter().copied())
+        .collect();
+    let instruction = delegate_many_inline(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
-        context.batch_source_buffer,
         context
             .accounts
             .iter()
             .map(|account| account.address)
             .collect(),
+        &payload,
     )
     .unwrap();
 
@@ -281,7 +289,7 @@ async fn test_delegate_rolls_back_batch_when_one_entry_is_invalid() {
         .get_balance(context.surplus_vault)
         .await
         .unwrap();
-    let mut instruction = delegate_many(
+    let mut instruction = delegate_many_staged(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
@@ -344,7 +352,7 @@ async fn test_delegate_accepts_owner_selected_source_buffer() {
     let context = setup_delegate_test().await;
     let delegated = &context.accounts[0];
     let source = &context.accounts[1];
-    let instruction = delegate(
+    let instruction = delegate_staged(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
@@ -372,7 +380,7 @@ async fn test_delegate_rejects_wrong_protocol_fee_vault() {
         .get_balance(context.protocol_fee_vault)
         .await
         .unwrap();
-    let mut instruction = delegate(
+    let mut instruction = delegate_staged(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
@@ -422,7 +430,7 @@ async fn test_delegate_rejects_empty_batch() {
             AccountMeta::new_readonly(context.batch_source_buffer, false),
             AccountMeta::new_readonly(system_program::id(), false),
         ],
-        data: dpi::Instruction::Delegate.to_vec(),
+        data: dpi::Instruction::DelegateStaged.to_vec(),
     };
 
     let result = submit_instruction(&context, instruction).await;
@@ -444,7 +452,7 @@ async fn test_delegate_rejects_empty_batch() {
 async fn test_delegate_rejects_incomplete_account_pair() {
     let context = setup_delegate_test().await;
     let delegated = &context.accounts[0];
-    let mut instruction = delegate(
+    let mut instruction = delegate_staged(
         context.payer.pubkey(),
         OWNER_PROGRAM_ID,
         context.delegation_cluster,
@@ -476,7 +484,7 @@ async fn test_delegate_requires_complete_source_buffer_consumption() {
     for source_buffer in
         [context.short_source_buffer, context.trailing_source_buffer]
     {
-        let instruction = delegate_many(
+        let instruction = delegate_many_staged(
             context.payer.pubkey(),
             OWNER_PROGRAM_ID,
             context.delegation_cluster,
@@ -503,6 +511,61 @@ async fn test_delegate_requires_complete_source_buffer_consumption() {
             "unexpected result: {result:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn test_delegate_inline_requires_complete_payload_consumption() {
+    let context = setup_delegate_test().await;
+    let payload: Vec<_> = context
+        .accounts
+        .iter()
+        .flat_map(|account| account.buffer_data.iter().copied())
+        .collect();
+    let mut trailing_payload = payload.clone();
+    trailing_payload.push(0);
+
+    for malformed_payload in
+        [payload[..payload.len() - 1].to_vec(), trailing_payload]
+    {
+        let instruction = delegate_many_inline(
+            context.payer.pubkey(),
+            OWNER_PROGRAM_ID,
+            context.delegation_cluster,
+            context
+                .accounts
+                .iter()
+                .map(|account| account.address)
+                .collect(),
+            &malformed_payload,
+        )
+        .unwrap();
+
+        let result = submit_instruction(&context, instruction).await;
+        assert!(
+            matches!(
+                &result,
+                Err(BanksClientError::TransactionError(
+                    TransactionError::InstructionError(
+                        0,
+                        InstructionError::InvalidAccountData
+                    )
+                ))
+            ),
+            "unexpected result: {result:?}"
+        );
+    }
+}
+
+#[test]
+fn test_delegate_inline_rejects_payload_above_instruction_limit() {
+    assert!(delegate_inline(
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        Pubkey::new_unique(),
+        &vec![0; MAX_INLINE_DELEGATE_PAYLOAD_LEN + 1],
+    )
+    .is_err());
 }
 
 #[tokio::test]
@@ -568,13 +631,12 @@ async fn test_delegate_funds_empty_zero_lamport_account_before_recording_state()
             &delegated_account.pubkey(),
             &dpi::id(),
         ),
-        delegate(
+        delegate_inline(
             payer.pubkey(),
             system_program::id(),
             delegation_cluster,
-            // An empty payload needs no separate source-buffer account.
-            payer.pubkey(),
             delegated_account.pubkey(),
+            &[],
         )
         .unwrap(),
     ];
@@ -745,7 +807,7 @@ async fn submit_delegate(
 ) -> Result<(), solana_program_test::BanksClientError> {
     submit_instruction(
         context,
-        delegate(
+        delegate_staged(
             context.payer.pubkey(),
             OWNER_PROGRAM_ID,
             context.delegation_cluster,
@@ -766,8 +828,10 @@ async fn submit_instruction(
     context: &DelegateTestContext,
     inner: Instruction,
 ) -> Result<(), solana_program_test::BanksClientError> {
+    let fixed_account_count = delegate_fixed_account_count(&inner.data)
+        .expect("Delegate instruction tag");
     let mut accounts = inner.accounts;
-    for index in (7..accounts.len()).step_by(2) {
+    for index in (fixed_account_count..accounts.len()).step_by(2) {
         accounts[index].is_signer = false;
     }
     accounts.push(AccountMeta::new_readonly(dpi::id(), false));
@@ -795,18 +859,21 @@ fn owner_program_processor(
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let [_payer, original_owner, _delegation_cluster, _protocol_fee_vault, _surplus_vault, _source_buffer, _system_program, account_pairs @ ..] =
-        instruction_accounts
-    else {
+    let fixed_account_count = delegate_fixed_account_count(data)?;
+    if instruction_accounts.len() < fixed_account_count {
         return Err(ProgramError::NotEnoughAccountKeys);
-    };
+    }
+    let original_owner = &instruction_accounts[1];
+    let account_pairs = &instruction_accounts[fixed_account_count..];
     if original_owner.key != program_id || dlp_program.key != &dpi::id() {
         return Err(ProgramError::IncorrectProgramId);
     }
 
     let mut metas = Vec::with_capacity(instruction_accounts.len());
     for (index, account) in instruction_accounts.iter().enumerate() {
-        let is_signer = index == 0 || (index >= 7 && (index - 7) % 2 == 0);
+        let is_signer = index == 0
+            || (index >= fixed_account_count
+                && (index - fixed_account_count) % 2 == 0);
         metas.push(if account.is_writable {
             AccountMeta::new(*account.key, is_signer)
         } else {
@@ -850,4 +917,12 @@ fn owner_program_processor(
     }
 
     invoke_signed(&instruction, accounts, &signers)
+}
+
+fn delegate_fixed_account_count(data: &[u8]) -> Result<usize, ProgramError> {
+    match data.first().copied() {
+        Some(tag) if tag == dpi::Instruction::DelegateInline as u8 => Ok(6),
+        Some(tag) if tag == dpi::Instruction::DelegateStaged as u8 => Ok(7),
+        _ => Err(ProgramError::InvalidInstructionData),
+    }
 }
