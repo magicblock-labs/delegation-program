@@ -7,6 +7,7 @@ use dlp_api::{
         commit_state_pda_from_delegated_account,
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account, fees_vault_pda,
+        undelegate_buffer_pda_from_delegated_account,
         validator_fees_vault_pda_from_validator,
     },
 };
@@ -32,9 +33,10 @@ use solana_sdk_ids::system_program;
 use solana_system_interface::instruction as system_instruction;
 
 use crate::fixtures::{
-    get_commit_record_account_data, get_delegation_metadata_data,
-    get_delegation_record_data, COMMIT_NEW_STATE_ACCOUNT_DATA,
-    DELEGATED_PDA_ID, DELEGATED_PDA_OWNER_ID, TEST_AUTHORITY,
+    create_delegation_record_data, get_commit_record_account_data,
+    get_delegation_metadata_data, get_delegation_record_data,
+    COMMIT_NEW_STATE_ACCOUNT_DATA, DELEGATED_PDA_ID, DELEGATED_PDA_OWNER_ID,
+    TEST_AUTHORITY,
 };
 
 mod fixtures;
@@ -230,167 +232,201 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
     (banks, payer, authority, blockhash)
 }
 
+const CALLBACK_PDA_DATA: [u8; 32] = [7; 32];
+const CALLBACK_PDA_SURPLUS_LAMPORTS: u64 = 123_456_789;
+const CALLBACK_RENT_PAYER: Pubkey = Pubkey::new_from_array([42; 32]);
+
+/// What the owner program's callback does once it has re-opened the delegated
+/// account out of its payer, the way any owner program would.
 #[derive(Clone, Copy)]
-enum ValidatorMutation {
-    Assign,
-    Allocate,
+enum Callback {
+    /// Nothing more, after checking that the payer is the delegation record.
+    Reopen,
+    AssignPayer,
+    AllocatePayer,
+    /// Takes one lamport more than the rent from the payer.
+    OverdrawPayer,
+    /// Hands one lamport of the rent back to the payer.
+    UnderdrawPayer,
+    /// Flips a bit of the restored data.
+    AlterData,
+}
+
+/// Who undelegates: the validator the account is delegated to, or the admin
+/// for a confined account.
+#[derive(Clone, Copy)]
+enum Undelegator {
+    Validator,
+    Admin,
 }
 
 #[tokio::test]
-async fn test_undelegate_rejects_modified_validator_owner() {
-    assert_undelegate_rejects_validator_mutation(ValidatorMutation::Assign)
-        .await;
+async fn test_undelegate_callback_is_paid_by_delegation_record() {
+    let undelegator = Undelegator::Validator;
+    let (banks, fee_payer, validator, blockhash) =
+        setup_callback_test_env(Callback::Reopen, undelegator).await;
+    let before = CallbackBalances::fetch(&banks, &validator.pubkey()).await;
+
+    let tx = undelegate_tx(undelegator, &validator, &fee_payer, blockhash);
+    banks.process_transaction(tx).await.unwrap();
+
+    // The delegated account is back with its owner, to the lamport
+    let delegated = banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
+    assert_eq!(delegated.owner, DELEGATED_PDA_OWNER_ID);
+    assert_eq!(delegated.data, CALLBACK_PDA_DATA);
+    assert_eq!(delegated.lamports, before.delegated);
+
+    // The validator fronted the undelegate buffer and got it back
+    let after = CallbackBalances::fetch(&banks, &validator.pubkey()).await;
+    assert_eq!(after.signer, before.signer);
+
+    // The delegation rent went where it always goes, fees included
+    assert_eq!((after.record, after.metadata, after.buffer), (0, 0, 0));
+    assert_eq!(
+        after.rent_payer + after.fees_vault + after.validator_fees_vault,
+        before.rent_payer
+            + before.fees_vault
+            + before.validator_fees_vault
+            + before.record
+            + before.metadata
+    );
 }
 
 #[tokio::test]
-async fn test_undelegate_rejects_modified_validator_data() {
-    assert_undelegate_rejects_validator_mutation(ValidatorMutation::Allocate)
-        .await;
-}
-
-async fn assert_undelegate_rejects_validator_mutation(
-    mutation: ValidatorMutation,
+async fn test_undelegate_confined_account_callback_is_paid_by_delegation_record(
 ) {
-    let mut program_test = ProgramTest::default();
-    program_test.prefer_bpf(true);
-    program_test.add_program("dlp", dlp_api::ID, None);
-    program_test.prefer_bpf(false);
-    program_test.add_program(
-        "callback-owner",
-        DELEGATED_PDA_OWNER_ID,
-        match mutation {
-            ValidatorMutation::Assign => processor!(callback_assign_validator),
-            ValidatorMutation::Allocate => {
-                processor!(callback_allocate_validator)
-            }
-        },
-    );
-    program_test.prefer_bpf(true);
+    let undelegator = Undelegator::Admin;
+    let (banks, fee_payer, admin, blockhash) =
+        setup_callback_test_env(Callback::Reopen, undelegator).await;
+    let before = CallbackBalances::fetch(&banks, &admin.pubkey()).await;
 
-    let validator = crate::fixtures::keypair_from_bytes(&TEST_AUTHORITY);
-    let rent_exempt = |data: Vec<u8>| Account {
-        lamports: Rent::default().minimum_balance(data.len()),
-        data,
-        owner: dlp_api::id(),
-        executable: false,
-        rent_epoch: 0,
-    };
+    let tx = undelegate_tx(undelegator, &admin, &fee_payer, blockhash);
+    banks.process_transaction(tx).await.unwrap();
 
-    program_test.add_account(
-        validator.pubkey(),
-        Account {
-            lamports: 10 * LAMPORTS_PER_SOL,
-            data: vec![],
-            owner: system_program::id(),
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(DELEGATED_PDA_ID, rent_exempt(vec![7; 32]));
-    program_test.add_account(
-        delegation_record_pda_from_delegated_account(&DELEGATED_PDA_ID),
-        rent_exempt(get_delegation_record_data(validator.pubkey(), None)),
-    );
-    program_test.add_account(
-        delegation_metadata_pda_from_delegated_account(&DELEGATED_PDA_ID),
-        rent_exempt(get_delegation_metadata_data(
-            validator.pubkey(),
-            Some(true),
-        )),
-    );
-    program_test.add_account(
-        fees_vault_pda(),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: vec![],
-            owner: dlp_api::id(),
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        validator_fees_vault_pda_from_validator(&validator.pubkey()),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: vec![],
-            owner: dlp_api::id(),
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
+    let delegated = banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
+    assert_eq!(delegated.owner, DELEGATED_PDA_OWNER_ID);
+    assert_eq!(delegated.data, CALLBACK_PDA_DATA);
+    assert_eq!(delegated.lamports, before.delegated);
 
-    let (banks, _, blockhash) = program_test.start().await;
-    let ix = dlp_api::instruction_builder::undelegate(
-        validator.pubkey(),
-        DELEGATED_PDA_ID,
-        DELEGATED_PDA_OWNER_ID,
-        validator.pubkey(),
+    // The admin collects the delegation rent, and nothing else moves
+    let after = CallbackBalances::fetch(&banks, &admin.pubkey()).await;
+    assert_eq!((after.record, after.metadata, after.buffer), (0, 0, 0));
+    assert_eq!(
+        after.signer,
+        before.signer + before.record + before.metadata
     );
-    let tx = Transaction::new_signed_with_payer(
-        &[ix],
-        Some(&validator.pubkey()),
-        &[&validator],
-        blockhash,
-    );
+}
 
+#[tokio::test]
+async fn test_undelegate_rejects_modified_callback_payer_owner() {
+    assert_undelegate_rejects(
+        Callback::AssignPayer,
+        Undelegator::Validator,
+        DlpError::InvalidCallbackPayerAccountAfterCPI,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_undelegate_rejects_modified_callback_payer_data() {
+    assert_undelegate_rejects(
+        Callback::AllocatePayer,
+        Undelegator::Validator,
+        DlpError::InvalidCallbackPayerAccountAfterCPI,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_undelegate_rejects_overdrawn_callback_payer() {
+    assert_undelegate_rejects(
+        Callback::OverdrawPayer,
+        Undelegator::Validator,
+        DlpError::InvalidCallbackPayerBalanceAfterCPI,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_undelegate_rejects_underdrawn_callback_payer() {
+    assert_undelegate_rejects(
+        Callback::UnderdrawPayer,
+        Undelegator::Validator,
+        DlpError::InvalidCallbackPayerBalanceAfterCPI,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_undelegate_rejects_modified_delegated_account_data() {
+    assert_undelegate_rejects(
+        Callback::AlterData,
+        Undelegator::Validator,
+        DlpError::InvalidAccountDataAfterCPI,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn test_undelegate_confined_account_rejects_modified_callback_payer_owner(
+) {
+    assert_undelegate_rejects(
+        Callback::AssignPayer,
+        Undelegator::Admin,
+        DlpError::InvalidCallbackPayerAccountAfterCPI,
+    )
+    .await;
+}
+
+async fn assert_undelegate_rejects(
+    callback: Callback,
+    undelegator: Undelegator,
+    expected: DlpError,
+) {
+    let (banks, fee_payer, signer, blockhash) =
+        setup_callback_test_env(callback, undelegator).await;
+
+    let tx = undelegate_tx(undelegator, &signer, &fee_payer, blockhash);
     let err = banks.process_transaction(tx).await.unwrap_err().unwrap();
     assert_eq!(
         err,
         TransactionError::InstructionError(
             0,
-            InstructionError::Custom(
-                DlpError::InvalidValidatorAccountAfterCPI as u32
-            )
+            InstructionError::Custom(expected as u32)
         )
     );
-
-    let validator_after = banks
-        .get_account(validator.pubkey())
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(validator_after.owner, system_program::id());
-    assert!(validator_after.data.is_empty());
-    let delegated = banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
-    assert_eq!(delegated.owner, dlp_api::id());
 }
 
-fn callback_assign_validator(
+/// `processor!` takes a plain function: one per callback behaviour.
+macro_rules! callback_processor {
+    ($name:ident, $callback:expr) => {
+        fn $name(
+            program_id: &Pubkey,
+            accounts: &[AccountInfo],
+            data: &[u8],
+        ) -> ProgramResult {
+            undelegate_callback(program_id, accounts, data, $callback)
+        }
+    };
+}
+
+callback_processor!(callback_reopen, Callback::Reopen);
+callback_processor!(callback_assign_payer, Callback::AssignPayer);
+callback_processor!(callback_allocate_payer, Callback::AllocatePayer);
+callback_processor!(callback_overdraw_payer, Callback::OverdrawPayer);
+callback_processor!(callback_underdraw_payer, Callback::UnderdrawPayer);
+callback_processor!(callback_alter_data, Callback::AlterData);
+
+fn undelegate_callback(
     program_id: &Pubkey,
     accounts: &[AccountInfo],
     data: &[u8],
-) -> ProgramResult {
-    undelegate_callback_with_mutation(
-        program_id,
-        accounts,
-        data,
-        ValidatorMutation::Assign,
-    )
-}
-
-fn callback_allocate_validator(
-    program_id: &Pubkey,
-    accounts: &[AccountInfo],
-    data: &[u8],
-) -> ProgramResult {
-    undelegate_callback_with_mutation(
-        program_id,
-        accounts,
-        data,
-        ValidatorMutation::Allocate,
-    )
-}
-
-fn undelegate_callback_with_mutation(
-    program_id: &Pubkey,
-    accounts: &[AccountInfo],
-    data: &[u8],
-    mutation: ValidatorMutation,
+    callback: Callback,
 ) -> ProgramResult {
     if !data.starts_with(&EXTERNAL_UNDELEGATE_DISCRIMINATOR) {
         return Err(ProgramError::InvalidInstructionData);
     }
-    let [delegated_account, undelegate_buffer_account, validator, system_program_account] =
+    let [delegated_account, undelegate_buffer_account, payer, system_program_account] =
         accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
@@ -400,14 +436,14 @@ fn undelegate_callback_with_mutation(
     let (_, bump) = Pubkey::find_program_address(&[b"test-pda"], program_id);
     invoke_signed(
         &system_instruction::create_account(
-            validator.key,
+            payer.key,
             delegated_account.key,
             Rent::get()?.minimum_balance(space),
             space as u64,
             program_id,
         ),
         &[
-            validator.clone(),
+            payer.clone(),
             delegated_account.clone(),
             system_program_account.clone(),
         ],
@@ -417,13 +453,206 @@ fn undelegate_callback_with_mutation(
         .try_borrow_mut_data()?
         .copy_from_slice(&undelegate_buffer_account.try_borrow_data()?);
 
-    let ix = match mutation {
-        ValidatorMutation::Assign => {
-            system_instruction::assign(validator.key, program_id)
+    let system = |ix| {
+        invoke(
+            &ix,
+            &[
+                payer.clone(),
+                delegated_account.clone(),
+                system_program_account.clone(),
+            ],
+        )
+    };
+    match callback {
+        Callback::Reopen => {
+            let delegation_record =
+                delegation_record_pda_from_delegated_account(
+                    delegated_account.key,
+                );
+            if payer.key != &delegation_record {
+                return Err(ProgramError::InvalidArgument);
+            }
+            Ok(())
         }
-        ValidatorMutation::Allocate => {
-            system_instruction::allocate(validator.key, 1)
+        Callback::AssignPayer => {
+            system(system_instruction::assign(payer.key, program_id))
+        }
+        Callback::AllocatePayer => {
+            system(system_instruction::allocate(payer.key, 1))
+        }
+        Callback::OverdrawPayer => system(system_instruction::transfer(
+            payer.key,
+            delegated_account.key,
+            1,
+        )),
+        Callback::UnderdrawPayer => {
+            **delegated_account.try_borrow_mut_lamports()? -= 1;
+            **payer.try_borrow_mut_lamports()? += 1;
+            Ok(())
+        }
+        Callback::AlterData => {
+            delegated_account.try_borrow_mut_data()?[0] ^= 1;
+            Ok(())
+        }
+    }
+}
+
+/// Lamports of every account an undelegation touches; 0 once closed.
+struct CallbackBalances {
+    signer: u64,
+    delegated: u64,
+    record: u64,
+    metadata: u64,
+    buffer: u64,
+    rent_payer: u64,
+    fees_vault: u64,
+    validator_fees_vault: u64,
+}
+
+impl CallbackBalances {
+    async fn fetch(banks: &BanksClient, signer: &Pubkey) -> Self {
+        let lamports =
+            |address| async move { banks.get_balance(address).await.unwrap() };
+        Self {
+            signer: lamports(*signer).await,
+            delegated: lamports(DELEGATED_PDA_ID).await,
+            record: lamports(delegation_record_pda_from_delegated_account(
+                &DELEGATED_PDA_ID,
+            ))
+            .await,
+            metadata: lamports(delegation_metadata_pda_from_delegated_account(
+                &DELEGATED_PDA_ID,
+            ))
+            .await,
+            buffer: lamports(undelegate_buffer_pda_from_delegated_account(
+                &DELEGATED_PDA_ID,
+            ))
+            .await,
+            rent_payer: lamports(CALLBACK_RENT_PAYER).await,
+            fees_vault: lamports(fees_vault_pda()).await,
+            validator_fees_vault: lamports(
+                validator_fees_vault_pda_from_validator(signer),
+            )
+            .await,
+        }
+    }
+}
+
+fn undelegate_tx(
+    undelegator: Undelegator,
+    signer: &Keypair,
+    fee_payer: &Keypair,
+    blockhash: Hash,
+) -> Transaction {
+    let ix = match undelegator {
+        Undelegator::Validator => dlp_api::instruction_builder::undelegate(
+            signer.pubkey(),
+            DELEGATED_PDA_ID,
+            DELEGATED_PDA_OWNER_ID,
+            CALLBACK_RENT_PAYER,
+        ),
+        Undelegator::Admin => {
+            dlp_api::instruction_builder::undelegate_confined_account(
+                signer.pubkey(),
+                DELEGATED_PDA_ID,
+                DELEGATED_PDA_OWNER_ID,
+            )
         }
     };
-    invoke(&ix, &[validator.clone(), system_program_account.clone()])
+    Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&fee_payer.pubkey()),
+        &[fee_payer, signer],
+        blockhash,
+    )
+}
+
+/// A bank where `DELEGATED_PDA_ID` is delegated, with lamports to spare, and
+/// its owner program is `callback`.
+///
+/// Returns the transaction fee payer and the undelegator, kept apart so that
+/// the undelegator's balance only tells what the undelegation did to it.
+async fn setup_callback_test_env(
+    callback: Callback,
+    undelegator: Undelegator,
+) -> (BanksClient, Keypair, Keypair, Hash) {
+    let mut program_test = ProgramTest::default();
+    program_test.prefer_bpf(true);
+    program_test.add_program("dlp", dlp_api::ID, None);
+    program_test.prefer_bpf(false);
+    program_test.add_program(
+        "callback-owner",
+        DELEGATED_PDA_OWNER_ID,
+        match callback {
+            Callback::Reopen => processor!(callback_reopen),
+            Callback::AssignPayer => processor!(callback_assign_payer),
+            Callback::AllocatePayer => processor!(callback_allocate_payer),
+            Callback::OverdrawPayer => processor!(callback_overdraw_payer),
+            Callback::UnderdrawPayer => processor!(callback_underdraw_payer),
+            Callback::AlterData => processor!(callback_alter_data),
+        },
+    );
+    program_test.prefer_bpf(true);
+
+    // With `unit_test_config` the validator and the admin are the same key
+    let signer = crate::fixtures::keypair_from_bytes(&TEST_AUTHORITY);
+    let system_account = |lamports| Account {
+        lamports,
+        data: vec![],
+        owner: system_program::id(),
+        executable: false,
+        rent_epoch: 0,
+    };
+    let dlp_account = |lamports, data: Vec<u8>| Account {
+        lamports,
+        data,
+        owner: dlp_api::id(),
+        executable: false,
+        rent_epoch: 0,
+    };
+    let rent_exempt = |data: Vec<u8>| {
+        dlp_account(Rent::default().minimum_balance(data.len()), data)
+    };
+
+    program_test
+        .add_account(signer.pubkey(), system_account(10 * LAMPORTS_PER_SOL));
+    program_test
+        .add_account(CALLBACK_RENT_PAYER, system_account(LAMPORTS_PER_SOL));
+    program_test.add_account(
+        DELEGATED_PDA_ID,
+        dlp_account(
+            Rent::default().minimum_balance(CALLBACK_PDA_DATA.len())
+                + CALLBACK_PDA_SURPLUS_LAMPORTS,
+            CALLBACK_PDA_DATA.to_vec(),
+        ),
+    );
+    // A confined account is delegated to the system program
+    let authority = match undelegator {
+        Undelegator::Validator => signer.pubkey(),
+        Undelegator::Admin => system_program::id(),
+    };
+    program_test.add_account(
+        delegation_record_pda_from_delegated_account(&DELEGATED_PDA_ID),
+        rent_exempt(create_delegation_record_data(
+            authority,
+            DELEGATED_PDA_OWNER_ID,
+            None,
+        )),
+    );
+    program_test.add_account(
+        delegation_metadata_pda_from_delegated_account(&DELEGATED_PDA_ID),
+        rent_exempt(get_delegation_metadata_data(
+            CALLBACK_RENT_PAYER,
+            Some(true),
+        )),
+    );
+    program_test
+        .add_account(fees_vault_pda(), dlp_account(LAMPORTS_PER_SOL, vec![]));
+    program_test.add_account(
+        validator_fees_vault_pda_from_validator(&signer.pubkey()),
+        dlp_account(LAMPORTS_PER_SOL, vec![]),
+    );
+
+    let (banks, fee_payer, blockhash) = program_test.start().await;
+    (banks, fee_payer, signer, blockhash)
 }

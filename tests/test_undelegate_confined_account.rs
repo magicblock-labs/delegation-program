@@ -22,7 +22,8 @@ mod fixtures;
 #[tokio::test]
 async fn test_undelegate_confined_account() {
     // Setup
-    let (banks, _payer, admin, blockhash) = setup_program_test_env().await;
+    let (banks, _payer, admin, blockhash) =
+        setup_program_test_env(&DELEGATED_PDA).await;
 
     // Save the delegated account data before undelegating (should be preserved)
     let delegated_before =
@@ -66,7 +67,51 @@ async fn test_undelegate_confined_account() {
     assert_eq!(pda_account.data, data_before);
 }
 
-async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
+#[tokio::test]
+async fn test_undelegate_confined_account_without_data() {
+    // Setup
+    let (banks, _payer, admin, blockhash) = setup_program_test_env(&[]).await;
+
+    // Submit the admin-only undelegate (confined) tx
+    let ix = dlp_api::instruction_builder::undelegate_confined_account(
+        admin.pubkey(),
+        DELEGATED_PDA_ID,
+        DELEGATED_PDA_OWNER_ID,
+    );
+    let tx = Transaction::new_signed_with_payer(
+        &[ix],
+        Some(&admin.pubkey()),
+        &[&admin],
+        blockhash,
+    );
+    let res = banks.process_transaction(tx).await;
+    assert!(res.is_ok());
+
+    // Assert delegation PDAs were closed
+    let delegation_record_pda =
+        delegation_record_pda_from_delegated_account(&DELEGATED_PDA_ID);
+    let delegation_record_account =
+        banks.get_account(delegation_record_pda).await.unwrap();
+    assert!(delegation_record_account.is_none());
+
+    let delegation_metadata_pda =
+        delegation_metadata_pda_from_delegated_account(&DELEGATED_PDA_ID);
+    let delegation_metadata_account =
+        banks.get_account(delegation_metadata_pda).await.unwrap();
+    assert!(delegation_metadata_account.is_none());
+
+    // Assert the delegated account is now owned by the original owner program,
+    // with its lamports untouched
+    let pda_account =
+        banks.get_account(DELEGATED_PDA_ID).await.unwrap().unwrap();
+    assert_eq!(pda_account.owner, DELEGATED_PDA_OWNER_ID);
+    assert_eq!(pda_account.lamports, LAMPORTS_PER_SOL);
+    assert!(pda_account.data.is_empty());
+}
+
+async fn setup_program_test_env(
+    delegated_data: &[u8],
+) -> (BanksClient, Keypair, Keypair, Hash) {
     let mut program_test = ProgramTest::new("dlp", dlp_api::ID, None);
     program_test.prefer_bpf(true);
 
@@ -90,7 +135,7 @@ async fn setup_program_test_env() -> (BanksClient, Keypair, Keypair, Hash) {
         DELEGATED_PDA_ID,
         Account {
             lamports: LAMPORTS_PER_SOL,
-            data: DELEGATED_PDA.into(),
+            data: delegated_data.into(),
             owner: dlp_api::id(),
             executable: false,
             rent_epoch: 0,

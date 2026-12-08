@@ -50,7 +50,7 @@ pub fn process_undelegate_confined_account(
         &crate::fast::ID,
         "delegated account",
     )?;
-    require_initialized_delegation_record(
+    let delegation_record_bump = require_initialized_delegation_record(
         delegated_account,
         delegation_record_account,
         true,
@@ -89,6 +89,10 @@ pub fn process_undelegate_confined_account(
         owner_program.address(),
         ProgramError::InvalidAccountOwner
     );
+
+    // Dropping delegation references
+    drop(delegation_record_data);
+    drop(delegation_metadata_data);
 
     // If the delegated account has no data, simply assign back to the original owner and clean up PDAs
     if delegated_account.is_data_empty() {
@@ -130,22 +134,15 @@ pub fn process_undelegate_confined_account(
 
     // Reuse the exact same CPI helper as process_undelegate
     process_undelegation_with_cpi(
-        admin,
         delegated_account,
         owner_program,
         undelegate_buffer_account,
-        &[Signer::from(&seeds!(
-            pda::UNDELEGATE_BUFFER_TAG,
-            delegated_account.address().as_ref(),
-            &[undelegate_buffer_bump]
-        ))],
+        undelegate_buffer_bump,
+        delegation_record_account,
+        delegation_record_bump,
         delegation_metadata,
         system_program,
     )?;
-
-    // Dropping delegation references
-    drop(delegation_record_data);
-    drop(delegation_metadata_data);
 
     // Close buffer and delegation PDAs
     close_pda(undelegate_buffer_account, admin)?;
