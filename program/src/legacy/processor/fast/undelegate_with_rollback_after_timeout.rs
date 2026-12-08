@@ -67,8 +67,17 @@ pub fn process_undelegate_with_rollback_after_timeout(
     accounts: &[AccountView],
     _data: &[u8],
 ) -> ProgramResult {
-    let [delegated_account, owner_program, undelegation_request_account, delegation_record_account, delegation_metadata_account, delegation_rent_payer, commit_state_account, commit_record_account, commit_reimbursement] =
-        require_n_accounts!(accounts, 9);
+    let [
+        delegated_account, // force multi-line
+        owner_program,
+        undelegation_request_account,
+        delegation_record_account,
+        delegation_metadata_account,
+        delegation_rent_payer,
+        commit_state_account,
+        commit_record_account,
+        commit_reimbursement,
+    ] = require_n_accounts!(accounts, 9);
 
     require_signer(delegated_account, "delegated account")?;
     require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
