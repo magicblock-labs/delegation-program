@@ -572,7 +572,8 @@ async fn test_delegate_funds_empty_zero_lamport_account_before_recording_state()
             payer.pubkey(),
             system_program::id(),
             delegation_cluster,
-            config_authority.pubkey(),
+            // An empty payload needs no separate source-buffer account.
+            payer.pubkey(),
             delegated_account.pubkey(),
         )
         .unwrap(),

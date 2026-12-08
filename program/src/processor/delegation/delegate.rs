@@ -130,8 +130,19 @@ pub fn process_delegate(
     // The delegated account must still be a signer owned by DLP, and the
     // canonical DelegationState is still derived and validated below. Any check
     // not listed here must not be assumed safe to omit.
-    let source_buffer_data = source_buffer.try_borrow()?;
-    let mut remaining_source = source_buffer_data.as_ref();
+
+    // When the delegated accounts have no data, the source buffer must be
+    // empty, so callers may pass the empty payer itself as the source buffer.
+    // In that case, do not borrow it across state creation, where the payer is
+    // passed writable to the System Program CPI.
+    let source_buffer_data = if source_buffer.is_data_empty() {
+        None
+    } else {
+        Some(source_buffer.try_borrow()?)
+    };
+    let mut remaining_source = source_buffer_data
+        .as_ref()
+        .map_or(&[][..], |data| data.as_ref());
 
     for account_pair in account_pairs.chunks_exact(2) {
         let [delegated_account, delegation_state] = account_pair else {
