@@ -29,8 +29,13 @@ pub fn process_close_state_buffer(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
-    let [authority, state_buffer, delegated_account, rent_payer, pending_commitment] =
-        require_n_accounts!(accounts, 5);
+    let [
+        authority, // force multi-line
+        state_buffer,
+        delegated_account,
+        rent_payer,
+        pending_commitment,
+    ] = require_n_accounts!(accounts, 5);
 
     require_signer!(authority);
     require!(rent_payer.is_writable(), ProgramError::Immutable);

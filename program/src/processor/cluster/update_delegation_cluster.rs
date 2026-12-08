@@ -21,8 +21,10 @@ pub fn process_update_delegation_cluster(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
-    let [config_authority, delegation_cluster] =
-        require_n_accounts!(accounts, 2);
+    let [
+        config_authority, // force multi-line
+        delegation_cluster,
+    ] = require_n_accounts!(accounts, 2);
 
     let args = UpdateDelegationClusterArgs::decode(data)?;
     let challenge_config = require_some!(
