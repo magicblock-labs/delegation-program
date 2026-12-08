@@ -25,8 +25,7 @@ use crate::{
     },
     require_n_accounts_with_optionals,
     requires::{
-        require_initialized_delegation_metadata,
-        require_initialized_delegation_record, require_initialized_pda,
+        require_initialized_delegation_metadata, require_initialized_pda,
         require_initialized_protocol_fees_vault,
         require_initialized_validator_fees_vault, require_owned_pda,
         require_signer, require_uninitialized_pda, CommitRecordCtx,
@@ -124,10 +123,15 @@ pub fn process_undelegate(
         &crate::fast::ID,
         "delegated account",
     )?;
-    let delegation_record_bump = require_initialized_delegation_record(
-        delegated_account,
+    let delegation_record_bump = require_initialized_pda(
         delegation_record_account,
+        &[
+            pda::DELEGATION_RECORD_TAG,
+            delegated_account.address().as_ref(),
+        ],
+        &crate::fast::ID,
         true,
+        "delegation record",
     )?;
     require_initialized_delegation_metadata(
         delegated_account,
@@ -397,14 +401,14 @@ pub(crate) fn process_undelegation_with_cpi(
             .checked_add(delegated_account_min_rent)
             .ok_or(DlpError::Overflow)?
     {
-        return Err(DlpError::InvalidCallbackPayerBalanceAfterCPI.into());
+        return Err(DlpError::InvalidValidatorBalanceAfterCPI.into());
     }
 
     // Verify payer account state after CPI
     if !delegation_record_account.owned_by(&pinocchio_system::ID)
         || !delegation_record_account.is_data_empty()
     {
-        return Err(DlpError::InvalidCallbackPayerAccountAfterCPI.into());
+        return Err(DlpError::InvalidValidatorAccountAfterCPI.into());
     }
 
     // Check that the owner program properly moved the state back into the original account during CPI

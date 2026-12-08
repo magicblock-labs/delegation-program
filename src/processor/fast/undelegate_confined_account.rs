@@ -11,8 +11,8 @@ use crate::{
     require_eq_keys,
     requires::{
         require_authorization, require_initialized_delegation_metadata,
-        require_initialized_delegation_record, require_owned_pda,
-        require_signer, require_uninitialized_pda, UndelegateBufferCtx,
+        require_initialized_pda, require_owned_pda, require_signer,
+        require_uninitialized_pda, UndelegateBufferCtx,
     },
     state::{DelegationMetadata, DelegationRecord},
 };
@@ -50,10 +50,15 @@ pub fn process_undelegate_confined_account(
         &crate::fast::ID,
         "delegated account",
     )?;
-    let delegation_record_bump = require_initialized_delegation_record(
-        delegated_account,
+    let delegation_record_bump = require_initialized_pda(
         delegation_record_account,
+        &[
+            pda::DELEGATION_RECORD_TAG,
+            delegated_account.address().as_ref(),
+        ],
+        &crate::fast::ID,
         true,
+        "delegation record",
     )?;
     require_initialized_delegation_metadata(
         delegated_account,

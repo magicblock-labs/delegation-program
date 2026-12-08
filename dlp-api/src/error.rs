@@ -46,7 +46,7 @@ pub enum DlpError {
     InvalidAccountDataAfterCPI = 7,
 
     #[error("Invalid callback payer balance after CPI")]
-    InvalidCallbackPayerBalanceAfterCPI = 8,
+    InvalidValidatorBalanceAfterCPI = 8,
 
     #[error("Invalid reimbursement address for delegation rent")]
     InvalidReimbursementAddressForDelegationRent = 9,
@@ -192,7 +192,7 @@ pub enum DlpError {
     OwnerRequestedUndelegation = 55,
 
     #[error("Callback payer must remain a data-less system account after CPI")]
-    InvalidCallbackPayerAccountAfterCPI = 56,
+    InvalidValidatorAccountAfterCPI = 56,
 
     #[error("An infallible error is encountered possibly due to logic error")]
     InfallibleError = 100,

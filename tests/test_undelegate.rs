@@ -322,7 +322,7 @@ async fn test_undelegate_rejects_modified_callback_payer_owner() {
     assert_undelegate_rejects(
         Callback::AssignPayer,
         Undelegator::Validator,
-        DlpError::InvalidCallbackPayerAccountAfterCPI,
+        DlpError::InvalidValidatorAccountAfterCPI,
     )
     .await;
 }
@@ -332,7 +332,7 @@ async fn test_undelegate_rejects_modified_callback_payer_data() {
     assert_undelegate_rejects(
         Callback::AllocatePayer,
         Undelegator::Validator,
-        DlpError::InvalidCallbackPayerAccountAfterCPI,
+        DlpError::InvalidValidatorAccountAfterCPI,
     )
     .await;
 }
@@ -342,7 +342,7 @@ async fn test_undelegate_rejects_overdrawn_callback_payer() {
     assert_undelegate_rejects(
         Callback::OverdrawPayer,
         Undelegator::Validator,
-        DlpError::InvalidCallbackPayerBalanceAfterCPI,
+        DlpError::InvalidValidatorBalanceAfterCPI,
     )
     .await;
 }
@@ -352,7 +352,7 @@ async fn test_undelegate_rejects_underdrawn_callback_payer() {
     assert_undelegate_rejects(
         Callback::UnderdrawPayer,
         Undelegator::Validator,
-        DlpError::InvalidCallbackPayerBalanceAfterCPI,
+        DlpError::InvalidValidatorBalanceAfterCPI,
     )
     .await;
 }
@@ -373,7 +373,7 @@ async fn test_undelegate_confined_account_rejects_modified_callback_payer_owner(
     assert_undelegate_rejects(
         Callback::AssignPayer,
         Undelegator::Admin,
-        DlpError::InvalidCallbackPayerAccountAfterCPI,
+        DlpError::InvalidValidatorAccountAfterCPI,
     )
     .await;
 }

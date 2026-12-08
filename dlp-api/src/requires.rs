@@ -616,13 +616,13 @@ pub fn require_program_config(
     ))
 }
 
-/// Load initialized delegation record, returning its bump
+/// Load initialized delegation record
 /// - Delegation record must be derived from the delegated account
 pub fn require_initialized_delegation_record(
     delegated_account: &AccountView,
     delegation_record: &AccountView,
     is_writable: bool,
-) -> Result<u8, ProgramError> {
+) -> Result<(), ProgramError> {
     require_initialized_pda(
         delegation_record,
         &[
@@ -632,7 +632,8 @@ pub fn require_initialized_delegation_record(
         &crate::fast::ID,
         is_writable,
         "delegation record",
-    )
+    )?;
+    Ok(())
 }
 
 /// Load initialized delegation metadata
