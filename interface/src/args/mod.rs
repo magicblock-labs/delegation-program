@@ -3,8 +3,8 @@
 
 mod challenger_reveal;
 mod close_state_buffer;
-mod commit_finalize;
-mod commit_finalize_from_buffer;
+mod commit_inline;
+mod commit_staged;
 mod init_delegation_cluster;
 mod propose_commitment;
 mod raise_challenge;
@@ -19,8 +19,8 @@ mod write_state_buffer;
 
 pub use challenger_reveal::*;
 pub use close_state_buffer::*;
-pub use commit_finalize::*;
-pub use commit_finalize_from_buffer::*;
+pub use commit_inline::*;
+pub use commit_staged::*;
 pub use init_delegation_cluster::*;
 pub use propose_commitment::*;
 pub use raise_challenge::*;

@@ -107,7 +107,7 @@ Challenge cluster or vice versa.
 
 The existing v1 direct instructions continue to compare their signer with the
 validator pubkey stored by a v1 delegation. They cannot authorize a v2
-delegation because its authority is a PDA. The v2 direct commit/finalize path
+delegation because its authority is a PDA. The v2 Direct commit path
 must instead load that PDA, require `Direct`, and authorize
 `current_validator`.
 

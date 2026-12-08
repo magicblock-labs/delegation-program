@@ -1,5 +1,5 @@
-mod commit_finalize;
-mod commit_finalize_from_buffer;
+mod commit_inline;
+mod commit_staged;
 
-pub use commit_finalize::*;
-pub use commit_finalize_from_buffer::*;
+pub use commit_inline::*;
+pub use commit_staged::*;

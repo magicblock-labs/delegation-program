@@ -3,7 +3,7 @@ use delegation_program_interface as dpi;
 use dpi::{
     diff::compute_diff,
     instruction::{
-        close_state_buffer, commit_finalize, commit_finalize_from_buffer,
+        close_state_buffer, commit_inline, commit_staged,
         resize_delegated_account, resize_delegated_account_instructions,
         write_state_buffer,
     },
@@ -11,9 +11,9 @@ use dpi::{
         delegation_cluster_pda, delegation_state_pda, state_buffer_pda,
         surplus_vault_pda, SURPLUS_VAULT_SEED,
     },
-    CommitFinalizeArgs, CommitFinalizeFromBufferArgs, CommitPayloadKind,
-    DelegationCluster, DelegationState, StateBuffer, SurplusVault,
-    UndelegationRequester, WriteStateBufferArgs,
+    CommitInlineArgs, CommitPayloadKind, CommitStagedArgs, DelegationCluster,
+    DelegationState, StateBuffer, SurplusVault, UndelegationRequester,
+    WriteStateBufferArgs,
 };
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,
@@ -30,7 +30,7 @@ use wheels::layout::{Decodable, Encodable};
 
 const INITIAL_LAMPORTS: u64 = LAMPORTS_PER_SOL;
 
-struct CommitFinalizeFromBufferTestContext {
+struct CommitStagedTestContext {
     banks: BanksClient,
     payer: Keypair,
     current_validator: Keypair,
@@ -40,7 +40,7 @@ struct CommitFinalizeFromBufferTestContext {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_from_buffer_applies_large_chunked_payload() {
+async fn test_commit_staged_applies_large_chunked_payload() {
     let initial_data = b"initial data";
     let context = setup_test(initial_data).await;
     let target_len = 2 * pinocchio::account::MAX_PERMITTED_DATA_INCREASE + 17;
@@ -252,7 +252,7 @@ async fn test_resize_delegated_account_rejects_empty_first_step() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_rejects_intermediate_resize_length() {
+async fn test_commit_staged_rejects_intermediate_resize_length() {
     let initial_data = b"initial data";
     let context = setup_test(initial_data).await;
     let growth_step = pinocchio::account::MAX_PERMITTED_DATA_INCREASE;
@@ -460,11 +460,11 @@ async fn test_resize_delegated_account_rejects_after_undelegation_commit() {
 
     submit_instructions(
         &context,
-        vec![commit_finalize(
+        vec![commit_inline(
             context.current_validator.pubkey(),
             context.delegation_cluster,
             context.delegated_account,
-            CommitFinalizeArgs {
+            CommitInlineArgs {
                 commit_seq: 1,
                 allow_undelegation: true,
                 payload_kind: CommitPayloadKind::FullData.value(),
@@ -532,7 +532,7 @@ async fn test_resize_delegated_account_rejects_after_undelegation_commit() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_from_buffer_applies_aligned_diff() {
+async fn test_commit_staged_applies_aligned_diff() {
     let initial_data = b"the original account state";
     let context = setup_test(initial_data).await;
     let changed_data = b"the changed account state!";
@@ -556,7 +556,7 @@ async fn test_commit_finalize_from_buffer_applies_aligned_diff() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_from_buffer_rejects_incomplete_upload() {
+async fn test_commit_staged_rejects_incomplete_upload() {
     let context = setup_test(b"initial data").await;
     let payload = b"incomplete buffered state";
     let instruction = write_state_buffer(
@@ -600,15 +600,15 @@ async fn test_commit_finalize_from_buffer_rejects_incomplete_upload() {
 }
 
 fn finalize_instruction(
-    context: &CommitFinalizeFromBufferTestContext,
+    context: &CommitStagedTestContext,
     commit_seq: u32,
     payload_kind: CommitPayloadKind,
 ) -> Instruction {
-    commit_finalize_from_buffer(
+    commit_staged(
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
-        CommitFinalizeFromBufferArgs {
+        CommitStagedArgs {
             commit_seq,
             allow_undelegation: false,
             payload_kind: payload_kind.value(),
@@ -618,7 +618,7 @@ fn finalize_instruction(
 }
 
 async fn upload_payload(
-    context: &CommitFinalizeFromBufferTestContext,
+    context: &CommitStagedTestContext,
     commit_seq: u32,
     payload: &[u8],
 ) {
@@ -648,7 +648,7 @@ async fn upload_payload(
 }
 
 async fn submit_instructions(
-    context: &CommitFinalizeFromBufferTestContext,
+    context: &CommitStagedTestContext,
     instructions: Vec<Instruction>,
 ) -> Result<(), solana_program_test::BanksClientError> {
     let tx = Transaction::new_signed_with_payer(
@@ -660,9 +660,7 @@ async fn submit_instructions(
     context.banks.process_transaction(tx).await
 }
 
-async fn setup_test(
-    initial_data: &[u8],
-) -> CommitFinalizeFromBufferTestContext {
+async fn setup_test(initial_data: &[u8]) -> CommitStagedTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
     program_test.add_program("delegation_program", dpi::ID, None);
@@ -779,7 +777,7 @@ async fn setup_test(
     );
 
     let (banks, payer, _) = program_test.start().await;
-    CommitFinalizeFromBufferTestContext {
+    CommitStagedTestContext {
         banks,
         payer,
         current_validator,

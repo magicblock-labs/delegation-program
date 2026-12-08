@@ -15,7 +15,8 @@ use crate::{
 /// operation already stored in DelegationState.
 ///
 /// This instruction owns the rare resize and rent mutations so the steady-state
-/// `CommitFinalize*` paths can keep cluster-wide accounts read-only and finalize
+/// `CommitInline` and `CommitStaged` can keep cluster-wide
+/// accounts read-only and finalize
 /// different delegated accounts in parallel.
 pub fn resize_delegated_account(
     current_validator: Pubkey,

@@ -4,19 +4,22 @@ use solana_program::{
 };
 use wheels::{layout::Encodable, DataLayoutError};
 
-use crate::{pda::delegation_state_pda, CommitFinalizeArgs};
+use crate::{
+    pda::{delegation_state_pda, state_buffer_pda},
+    CommitStagedArgs,
+};
 
-/// Builds a direct-cluster commit that carries its payload inline.
+/// Builds a direct-cluster commit that consumes a finalized StateBuffer.
 ///
 /// The account must already have the committed data length. This steady-state
 /// path keeps cluster-wide accounts read-only or absent so commits for different
 /// delegated accounts in the same cluster can execute in parallel. Use
 /// `ResizeDelegatedAccount` before this instruction when the size changes.
-pub fn commit_finalize(
+pub fn commit_staged(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
     delegated_account: Pubkey,
-    args: CommitFinalizeArgs,
+    args: CommitStagedArgs,
 ) -> Result<Instruction, DataLayoutError> {
     // CHECKPOINT: Do not add a writable cluster-wide account to this path.
     // Its absence is what preserves parallel commits across delegated accounts.
@@ -26,9 +29,17 @@ pub fn commit_finalize(
             AccountMeta::new_readonly(current_validator, true),
             AccountMeta::new(delegated_account, false),
             AccountMeta::new(delegation_state_pda(&delegated_account), false),
+            AccountMeta::new_readonly(
+                state_buffer_pda(
+                    &delegated_account,
+                    args.commit_seq,
+                    &current_validator,
+                ),
+                false,
+            ),
             AccountMeta::new_readonly(delegation_cluster, false),
         ],
-        data: [dpi::Instruction::CommitFinalize.to_vec(), args.encode()?]
+        data: [dpi::Instruction::CommitStaged.to_vec(), args.encode()?]
             .concat(),
     })
 }

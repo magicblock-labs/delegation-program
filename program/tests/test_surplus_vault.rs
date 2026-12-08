@@ -1,12 +1,12 @@
 use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
-    instruction::{commit_finalize, undelegate},
+    instruction::{commit_inline, undelegate},
     pda::{
         delegation_cluster_pda, delegation_state_pda, surplus_vault_pda,
         DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED, SURPLUS_VAULT_SEED,
     },
-    CommitFinalizeArgs, CommitPayloadKind, DelegationCluster, DelegationState,
+    CommitInlineArgs, CommitPayloadKind, DelegationCluster, DelegationState,
     SurplusVault, UndelegateArgs, UndelegationRequester,
 };
 use solana_program::{
@@ -88,11 +88,11 @@ async fn test_out_of_order_commits_release_pooled_surplus_once() {
     );
 
     {
-        let stale_commit = commit_finalize(
+        let stale_commit = commit_inline(
             context.validator.pubkey(),
             context.delegation_cluster,
             context.accounts[1],
-            CommitFinalizeArgs {
+            CommitInlineArgs {
                 commit_seq: 1,
                 allow_undelegation: false,
                 payload_kind: CommitPayloadKind::FullData.value(),
@@ -169,11 +169,11 @@ async fn submit_commit(
     commit_seq: u32,
     allow_undelegation: bool,
 ) -> Result<(), BanksClientError> {
-    let instruction = commit_finalize(
+    let instruction = commit_inline(
         context.validator.pubkey(),
         context.delegation_cluster,
         delegated_account,
-        CommitFinalizeArgs {
+        CommitInlineArgs {
             commit_seq,
             allow_undelegation,
             payload_kind: CommitPayloadKind::FullData.value(),
