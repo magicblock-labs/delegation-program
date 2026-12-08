@@ -22,8 +22,9 @@ use crate::{
             SESSION_FEE_LAMPORTS,
         },
         pda,
-        processor::fast::utils::pda::{
-            close_pda, close_pda_with_fees, create_pda, AccountSpace,
+        processor::fast::utils::{
+            pda::{close_pda, close_pda_with_fees, create_pda, AccountSpace},
+            LamportsOperation,
         },
         state::{
             DelegationMetadata, DelegationRecord, UndelegationRequest,
@@ -32,8 +33,7 @@ use crate::{
     },
     require_eq_keys, require_n_accounts_with_optionals,
     requires::{
-        require_initialized_delegation_metadata,
-        require_initialized_delegation_record, require_initialized_pda,
+        require_initialized_delegation_metadata, require_initialized_pda,
         require_initialized_protocol_fees_vault,
         require_initialized_validator_fees_vault, require_owned_pda,
         require_signer, require_uninitialized_pda, CommitRecordCtx,
@@ -77,10 +77,11 @@ use crate::{
 /// - Close the delegation record
 /// - If delegated account has no data, assign to prev owner (and stop here)
 /// - If there's data, create an "undelegate_buffer" and store the data in it
-/// - Close the original delegated account
+/// - Close the original delegated account into its delegation record
 /// - CPI to the original owner to re-open the PDA with the original owner and the new state
-/// - CPI will be signed by the undelegation buffer PDA and will call the external program
-///   using the discriminator EXTERNAL_UNDELEGATE_DISCRIMINATOR
+/// - CPI will be signed by the undelegation buffer PDA and by the delegation record PDA,
+///   which pays for the PDA, and will call the external program using the discriminator
+///   EXTERNAL_UNDELEGATE_DISCRIMINATOR
 /// - Verify that the new state is the same as the committed state
 /// - Close the undelegation buffer PDA
 pub fn process_undelegate(
@@ -122,10 +123,15 @@ pub fn process_undelegate(
     // Check accounts
     require_signer(validator, "validator")?;
     require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
-    require_initialized_delegation_record(
-        delegated_account,
+    let delegation_record_bump = require_initialized_pda(
         delegation_record_account,
+        &[
+            pda::DELEGATION_RECORD_TAG,
+            delegated_account.address().as_ref(),
+        ],
+        &crate::ID,
         true,
+        "delegation record",
     )?;
     require_initialized_delegation_metadata(
         delegated_account,
@@ -272,15 +278,12 @@ pub fn process_undelegate(
 
     // Call a CPI to the owner program to give it back the new state
     process_undelegation_with_cpi(
-        validator,
         delegated_account,
         owner_program,
         undelegate_buffer_account,
-        &[Signer::from(&seeds!(
-            pda::UNDELEGATE_BUFFER_TAG,
-            delegated_account.address().as_ref(),
-            &[undelegate_buffer_bump]
-        ))],
+        undelegate_buffer_bump,
+        delegation_record_account,
+        delegation_record_bump,
         delegation_metadata,
         system_program,
     )?;
@@ -325,47 +328,87 @@ fn require_valid_undelegation_request(
     Ok(())
 }
 
-/// 1. Close the delegated account
-/// 2. CPI to the owner program
+/// 1. Close the delegated account into its delegation record
+/// 2. CPI to the owner program, which re-opens the account out of the record
 /// 3. Check state
 /// 4. Settle lamports balance
+///
+/// The owner program re-opens the delegated account with a system
+/// `CreateAccount`, which needs a funded signer to pay for the rent. The
+/// delegation record plays that payer: the delegated account is closed into
+/// it, so the account's own lamports fund its re-creation, the same way for
+/// every caller of this helper.
+///
+/// On return the delegation record is ours again, emptied of its data and
+/// holding the lamports it came in with.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn process_undelegation_with_cpi(
-    validator: &AccountView,
     delegated_account: &AccountView,
     owner_program: &AccountView,
     undelegate_buffer_account: &AccountView,
-    undelegate_buffer_signer_seeds: &[Signer],
+    undelegate_buffer_bump: u8,
+    delegation_record_account: &AccountView,
+    delegation_record_bump: u8,
     delegation_metadata: DelegationMetadata,
     system_program: &AccountView,
 ) -> ProgramResult {
+    let undelegate_buffer_bump = [undelegate_buffer_bump];
+    let undelegate_buffer_seeds = seeds!(
+        pda::UNDELEGATE_BUFFER_TAG,
+        delegated_account.address().as_ref(),
+        &undelegate_buffer_bump
+    );
+    let delegation_record_bump = [delegation_record_bump];
+    let delegation_record_seeds = seeds!(
+        pda::DELEGATION_RECORD_TAG,
+        delegated_account.address().as_ref(),
+        &delegation_record_bump
+    );
+
+    // The system program only debits data-less accounts it owns, so the
+    // delegation record pays as one. It keeps its own lamports throughout.
+    delegation_record_account.resize(0)?;
+    unsafe {
+        delegation_record_account.assign(&pinocchio_system::ID);
+    }
+
     let delegated_account_lamports_before_close = delegated_account.lamports();
-    close_pda(delegated_account, validator)?;
+    close_pda(delegated_account, delegation_record_account)?;
 
     // Invoke the owner program's post-undelegation IX, to give the state back to the original program
-    let validator_lamports_before_cpi = validator.lamports();
+    let payer_lamports_before_cpi = delegation_record_account.lamports();
 
     cpi_external_undelegate(
-        validator,
+        delegation_record_account,
         delegated_account,
         undelegate_buffer_account,
-        undelegate_buffer_signer_seeds,
+        &[
+            Signer::from(&undelegate_buffer_seeds),
+            Signer::from(&delegation_record_seeds),
+        ],
         system_program,
         owner_program.address(),
         delegation_metadata,
     )?;
 
-    let validator_lamports_after_cpi = validator.lamports();
+    let payer_lamports_after_cpi = delegation_record_account.lamports();
 
-    // Check that the validator lamports are exactly as expected
+    // Check that the payer lamports are exactly as expected
     let delegated_account_min_rent =
         Rent::get()?.try_minimum_balance(delegated_account.data_len())?;
-    if validator_lamports_before_cpi
-        != validator_lamports_after_cpi
+    if payer_lamports_before_cpi
+        != payer_lamports_after_cpi
             .checked_add(delegated_account_min_rent)
             .ok_or(DlpError::Overflow)?
     {
         return Err(DlpError::InvalidValidatorBalanceAfterCPI.into());
+    }
+
+    // Verify payer account state after CPI
+    if !delegation_record_account.owned_by(&pinocchio_system::ID)
+        || !delegation_record_account.is_data_empty()
+    {
+        return Err(DlpError::InvalidValidatorAccountAfterCPI.into());
     }
 
     // Check that the owner program properly moved the state back into the original account during CPI
@@ -375,27 +418,35 @@ pub(crate) fn process_undelegation_with_cpi(
         return Err(DlpError::InvalidAccountDataAfterCPI.into());
     }
 
+    // Take the delegation record back, so that it closes like any PDA of ours
+    system::Assign {
+        account: delegation_record_account,
+        owner: &crate::ID,
+    }
+    .invoke_signed(&[Signer::from(&delegation_record_seeds)])?;
+
     // Return the extra lamports to the delegated account
     let delegated_account_extra_lamports =
         delegated_account_lamports_before_close
             .checked_sub(delegated_account_min_rent)
             .ok_or(DlpError::Overflow)?;
 
-    system::Transfer {
-        from: validator,
-        to: delegated_account,
-        lamports: delegated_account_extra_lamports,
-    }
-    .invoke()?;
+    delegation_record_account
+        .lamports_decrement_by(delegated_account_extra_lamports)?;
+    delegated_account
+        .lamports_increment_by(delegated_account_extra_lamports)?;
     Ok(())
 }
 
 /// CPI to the original owner program to re-open the PDA with the new state
+///
+/// `payer` and the undelegate buffer are passed as signers, on the authority
+/// of `signers`.
 fn cpi_external_undelegate(
     payer: &AccountView,
     delegated_account: &AccountView,
     undelegate_buffer_account: &AccountView,
-    undelegate_buffer_signer_seeds: &[Signer],
+    signers: &[Signer],
     system_program: &AccountView,
     owner_program_id: &Address,
     delegation_metadata: DelegationMetadata,
@@ -431,7 +482,7 @@ fn cpi_external_undelegate(
             payer,
             system_program,
         ],
-        undelegate_buffer_signer_seeds,
+        signers,
     )
 }
 

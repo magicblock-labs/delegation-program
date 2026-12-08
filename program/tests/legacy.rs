@@ -78,6 +78,9 @@ mod test_top_up;
 #[path = "legacy/test_undelegate.rs"]
 mod test_undelegate;
 
+#[path = "legacy/test_undelegate_rent_payer_dust.rs"]
+mod test_undelegate_rent_payer_dust;
+
 #[path = "legacy/test_undelegate_confined_account.rs"]
 mod test_undelegate_confined_account;
 

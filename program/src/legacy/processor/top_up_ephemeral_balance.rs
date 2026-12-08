@@ -60,6 +60,10 @@ pub fn process_top_up_ephemeral_balance(
         "ephemeral balance",
     )?;
 
+    if !ephemeral_balance_account.data_is_empty() {
+        return Err(ProgramError::InvalidAccountData);
+    }
+
     // Create the ephemeral balance PDA if it does not exist
     if ephemeral_balance_account.owner.eq(&system_program::id()) {
         create_pda(
@@ -71,6 +75,8 @@ pub fn process_top_up_ephemeral_balance(
             system_program,
             payer,
         )?;
+    } else if !ephemeral_balance_account.owner.eq(&crate::id()) {
+        return Err(ProgramError::InvalidAccountOwner);
     }
 
     // Transfer lamports from payer to ephemeral PDA (with a system program call)

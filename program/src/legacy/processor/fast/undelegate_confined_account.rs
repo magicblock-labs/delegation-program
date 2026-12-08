@@ -14,8 +14,8 @@ use crate::{
     require_eq_keys,
     requires::{
         require_authorization, require_initialized_delegation_metadata,
-        require_initialized_delegation_record, require_owned_pda,
-        require_signer, require_uninitialized_pda, UndelegateBufferCtx,
+        require_initialized_pda, require_owned_pda, require_signer,
+        require_uninitialized_pda, UndelegateBufferCtx,
     },
 };
 
@@ -48,10 +48,15 @@ pub fn process_undelegate_confined_account(
 
     // Basic checks
     require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
-    require_initialized_delegation_record(
-        delegated_account,
+    let delegation_record_bump = require_initialized_pda(
         delegation_record_account,
+        &[
+            pda::DELEGATION_RECORD_TAG,
+            delegated_account.address().as_ref(),
+        ],
+        &crate::ID,
         true,
+        "delegation record",
     )?;
     require_initialized_delegation_metadata(
         delegated_account,
@@ -87,6 +92,10 @@ pub fn process_undelegate_confined_account(
         owner_program.address(),
         ProgramError::InvalidAccountOwner
     );
+
+    // Dropping delegation references
+    drop(delegation_record_data);
+    drop(delegation_metadata_data);
 
     // If the delegated account has no data, simply assign back to the original owner and clean up PDAs
     if delegated_account.is_data_empty() {
@@ -128,22 +137,15 @@ pub fn process_undelegate_confined_account(
 
     // Reuse the exact same CPI helper as process_undelegate
     process_undelegation_with_cpi(
-        admin,
         delegated_account,
         owner_program,
         undelegate_buffer_account,
-        &[Signer::from(&seeds!(
-            pda::UNDELEGATE_BUFFER_TAG,
-            delegated_account.address().as_ref(),
-            &[undelegate_buffer_bump]
-        ))],
+        undelegate_buffer_bump,
+        delegation_record_account,
+        delegation_record_bump,
         delegation_metadata,
         system_program,
     )?;
-
-    // Dropping delegation references
-    drop(delegation_record_data);
-    drop(delegation_metadata_data);
 
     // Close buffer and delegation PDAs
     close_pda(undelegate_buffer_account, admin)?;

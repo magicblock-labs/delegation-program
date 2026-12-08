@@ -45,7 +45,7 @@ pub enum DlpError {
     #[error("Invalid account data after CPI")]
     InvalidAccountDataAfterCPI = 7,
 
-    #[error("Invalid validator balance after CPI")]
+    #[error("Invalid callback payer balance after CPI")]
     InvalidValidatorBalanceAfterCPI = 8,
 
     #[error("Invalid reimbursement address for delegation rent")]
@@ -191,17 +191,20 @@ pub enum DlpError {
     #[error("Owner program requested undelegation")]
     OwnerRequestedUndelegation = 55,
 
+    #[error("Callback payer must remain a data-less system account after CPI")]
+    InvalidValidatorAccountAfterCPI = 56,
+
     #[error("Account data is too large for one-step undelegation")]
-    AccountDataTooLargeForUndelegation = 56,
+    AccountDataTooLargeForUndelegation = 57,
 
     #[error("Invalid StateBuffer rent payer")]
-    InvalidStateBufferRentPayer = 57,
+    InvalidStateBufferRentPayer = 58,
 
     #[error("StateBuffer is still required by a live commitment")]
-    StateBufferInUse = 58,
+    StateBufferInUse = 59,
 
     #[error("Cluster surplus vault cannot cover the requested balance")]
-    InsufficientSurplusVaultBalance = 59,
+    InsufficientSurplusVaultBalance = 60,
 
     #[error("An infallible error is encountered possibly due to logic error")]
     InfallibleError = 100,
