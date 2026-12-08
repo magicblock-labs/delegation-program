@@ -1,10 +1,10 @@
 use delegation_program_interface as dpi;
-use dpi::{CommitFinalizeArgs, CommitPayloadKind};
+use dpi::{CommitInlineArgs, CommitPayloadKind};
 use pinocchio::{error::ProgramError, AccountView, ProgramResult};
 use wheels::{layout::Decodable, require_n_accounts};
 
 use crate::processor::internal::{
-    apply_commit_finalize, CommitFinalizeInput, DiffUpdate, FullDataUpdate,
+    apply_commit, CommitInput, DiffUpdate, FullDataUpdate,
 };
 
 /// Commit and immediately apply one state update for a Direct cluster.
@@ -20,7 +20,7 @@ use crate::processor::internal::{
 /// 2: `[writable]`         DelegationState PDA
 /// 3: `[]`                 DelegationCluster PDA
 #[inline(always)]
-pub fn process_commit_finalize(
+pub fn process_commit_inline(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
@@ -33,7 +33,7 @@ pub fn process_commit_finalize(
 
     // return: 89
 
-    let args = CommitFinalizeArgs::decode(data)?;
+    let args = CommitInlineArgs::decode(data)?;
 
     // return: 126
 
@@ -46,7 +46,7 @@ pub fn process_commit_finalize(
 
             // return: 162 CU
 
-            let input = CommitFinalizeInput {
+            let input = CommitInput {
                 commit_seq: args.commit_seq(),
                 allow_undelegation: args.allow_undelegation(),
                 state_update,
@@ -55,7 +55,7 @@ pub fn process_commit_finalize(
             // return: 201 CU
 
             unsafe {
-                apply_commit_finalize(
+                apply_commit(
                     current_validator,
                     delegated_account,
                     delegation_state,
@@ -70,7 +70,7 @@ pub fn process_commit_finalize(
 
             // return: 162 CU
 
-            let input = CommitFinalizeInput {
+            let input = CommitInput {
                 commit_seq: args.commit_seq(),
                 allow_undelegation: args.allow_undelegation(),
                 state_update,
@@ -79,7 +79,7 @@ pub fn process_commit_finalize(
             // return: 201 CU
 
             unsafe {
-                apply_commit_finalize(
+                apply_commit(
                     current_validator,
                     delegated_account,
                     delegation_state,

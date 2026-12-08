@@ -2,7 +2,7 @@
 //!
 //! # Parallel finalization invariant
 //!
-//! `CommitFinalize` and `CommitFinalizeFromBuffer` are steady-state hot paths.
+//! `CommitInline` and `CommitStaged` are steady-state hot paths.
 //! They must keep cluster-wide accounts read-only or absent so commits for
 //! different delegated accounts in the same cluster can execute in parallel.
 //! Shared mutations such as resizing and rent movement belong in
@@ -14,8 +14,8 @@
 //! and `Undelegate` can update shared liquidity without write-locking the cluster
 //! and blocking otherwise independent steady-state commits.
 
-mod commit_finalize;
-mod commit_finalize_from_buffer;
+mod commit_inline;
+mod commit_staged;
 
-pub use commit_finalize::*;
-pub use commit_finalize_from_buffer::*;
+pub use commit_inline::*;
+pub use commit_staged::*;
