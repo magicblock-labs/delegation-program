@@ -13,6 +13,31 @@ use crate::pda::{
 pub const MAX_INLINE_DELEGATE_PAYLOAD_LEN: usize = 10 * 1024 - 1;
 
 /// Builds an inline instruction that delegates one account to a cluster.
+///
+/// # Payload size and caller memory
+///
+/// In the normal owner-program CPI flow, Solana allows at most 10 KiB of total
+/// instruction data. Account addresses and account metadata are separate and do
+/// not consume this byte budget. DLP uses one byte for the instruction tag, so
+/// `payload` may contain at most [`MAX_INLINE_DELEGATE_PAYLOAD_LEN`] bytes
+/// (10,239 bytes).
+///
+/// An owner program constructing a large inline payload should keep its own SBF
+/// memory limits in mind:
+///
+/// - Each stack frame is 4 KiB. A small payload may use the stack space still
+///   available to the caller, but a near-limit payload cannot fit there.
+/// - The default heap is 32 KiB. A `Vec<u8>` keeps only its small header on the
+///   stack and stores its bytes on the heap, so it is usually the simpler choice
+///   for a larger payload.
+/// - A transaction may request a larger heap frame, up to 256 KiB, when the
+///   caller needs more room. This costs additional compute units.
+/// - This builder also allocates the CPI instruction data and account metadata.
+///   Leave room for the caller's other allocations and avoid making multiple
+///   full-size copies of the payload.
+///
+/// Use [`delegate_staged`] when the complete payload cannot be constructed
+/// comfortably within the caller's memory budget or exceeds the inline limit.
 pub fn delegate_inline(
     payer: Pubkey,
     original_owner: Pubkey,
@@ -30,6 +55,9 @@ pub fn delegate_inline(
 }
 
 /// Builds an inline instruction that atomically delegates multiple accounts.
+///
+/// The payload limit documented on [`delegate_inline`] applies to the complete
+/// batch, not to each delegated account.
 ///
 /// In the normal owner-program CPI flow, each delegated PDA needs one signer-seed
 /// group passed to `invoke_signed`. Solana accepts at most 16 PDA signer-seed

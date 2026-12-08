@@ -33,7 +33,8 @@ pub enum Instruction {
     ChallengerReveal = 110,
     /// Applies resolver decision for a challenge.
     ResolveDispute = 111,
-    /// Delegates accounts using payload bytes carried in instruction data.
+    /// Delegates accounts using up to 10,239 payload bytes carried in CPI
+    /// instruction data.
     DelegateInline = 112,
     /// Applies prepared inline state through the parallel Direct-cluster hot path.
     CommitFinalize = 113,
