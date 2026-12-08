@@ -380,7 +380,7 @@ async fn test_delegate_rejects_wrong_protocol_fee_vault() {
         delegated.address,
     )
     .unwrap();
-    instruction.accounts[4].pubkey = context.accounts[1].address;
+    instruction.accounts[3].pubkey = context.accounts[1].address;
 
     let result = submit_instruction(&context, instruction).await;
     assert!(
@@ -414,13 +414,13 @@ async fn test_delegate_rejects_empty_batch() {
             AccountMeta::new(context.payer.pubkey(), true),
             AccountMeta::new_readonly(OWNER_PROGRAM_ID, false),
             AccountMeta::new_readonly(context.delegation_cluster, false),
-            AccountMeta::new_readonly(system_program::id(), false),
             AccountMeta::new(context.protocol_fee_vault, false),
             AccountMeta::new(
                 surplus_vault_pda(&context.delegation_cluster),
                 false,
             ),
             AccountMeta::new_readonly(context.batch_source_buffer, false),
+            AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: dpi::Instruction::Delegate.to_vec(),
     };
@@ -794,7 +794,7 @@ fn owner_program_processor(
     else {
         return Err(ProgramError::NotEnoughAccountKeys);
     };
-    let [_payer, original_owner, _delegation_cluster, _system_program, _protocol_fee_vault, _surplus_vault, _source_buffer, account_pairs @ ..] =
+    let [_payer, original_owner, _delegation_cluster, _protocol_fee_vault, _surplus_vault, _source_buffer, _system_program, account_pairs @ ..] =
         instruction_accounts
     else {
         return Err(ProgramError::NotEnoughAccountKeys);

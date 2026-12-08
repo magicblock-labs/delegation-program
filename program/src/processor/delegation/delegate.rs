@@ -34,10 +34,10 @@ use crate::{
 /// 0: `[signer, writable]` delegation-state rent payer
 /// 1: `[]`                 original owner program
 /// 2: `[]`                 DelegationCluster PDA
-/// 3: `[]`                 system program, required by system CPI
-/// 4: `[writable]`         cluster protocol fee vault
-/// 5: `[writable]`         cluster SurplusVault PDA
-/// 6: `[]`                 shared source buffer
+/// 3: `[writable]`         cluster protocol fee vault
+/// 4: `[writable]`         cluster SurplusVault PDA
+/// 5: `[]`                 shared source buffer
+/// 6: `[]`                 system program, required by system CPI
 ///
 /// The following account pair is repeated for each delegated account:
 /// - `[signer, writable]` delegated account, signed by its owner program
@@ -58,14 +58,9 @@ pub fn process_delegate(
     data: &[u8],
 ) -> ProgramResult {
     let (
-        [payer, original_owner, delegation_cluster, _system_program, protocol_fee_vault, surplus_vault],
-        remaining_accounts,
-    ) = require_n_accounts_with_optionals!(accounts, 6);
-
-    let Some((source_buffer, account_pairs)) = remaining_accounts.split_first()
-    else {
-        return Err(ProgramError::NotEnoughAccountKeys);
-    };
+        [payer, original_owner, delegation_cluster, protocol_fee_vault, surplus_vault, source_buffer, _system_program],
+        account_pairs,
+    ) = require_n_accounts_with_optionals!(accounts, 7);
 
     require_signer!(payer);
 

@@ -49,13 +49,13 @@ pub fn delegate_many(
     accounts.push(AccountMeta::new(payer, true));
     accounts.push(AccountMeta::new_readonly(original_owner, false));
     accounts.push(AccountMeta::new_readonly(delegation_cluster, false));
-    accounts.push(AccountMeta::new_readonly(system_program::id(), false));
     accounts.push(AccountMeta::new(protocol_fees_vault_pda(), false));
     accounts.push(AccountMeta::new(
         surplus_vault_pda(&delegation_cluster),
         false,
     ));
     accounts.push(AccountMeta::new_readonly(source_buffer, false));
+    accounts.push(AccountMeta::new_readonly(system_program::id(), false));
 
     for delegated_account in delegated_accounts {
         let delegation_state = delegation_state_pda(&delegated_account);
