@@ -2,11 +2,11 @@ use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
     pda::{
-        CHALLENGE_SEED, DELEGATION_CLUSTER_SEED, PENDING_COMMITMENT_SEED,
-        STATE_BUFFER_SEED,
+        CHALLENGE_SEED, DELEGATION_CLUSTER_SEED, PAYLOAD_BUFFER_SEED,
+        PENDING_COMMITMENT_SEED,
     },
     Challenge, ChallengeView, ChallengerRevealArgs, DelegationCluster,
-    PendingCommitment, PendingCommitmentView, StateBuffer,
+    PayloadBuffer, PendingCommitment, PendingCommitmentView,
     CHALLENGE_OUTCOME_INVALID_REVEAL,
     CHALLENGE_OUTCOME_MATCHING_STATE_CHALLENGER_PENALIZED,
     CHALLENGE_OUTCOME_NONE, CHALLENGE_STATUS_AWAITING_RESOLVER,
@@ -34,8 +34,8 @@ use crate::requires::{require_initialized_pda, require_owned_pda};
 /// 0: `[signer, writable]` challenger identity and refund account
 /// 1: `[writable]`         Challenge PDA
 /// 2: `[writable]`         PendingCommitment PDA
-/// 3: `[]`                 operator StateBuffer PDA
-/// 4: `[]`                 challenger StateBuffer PDA
+/// 3: `[]`                 locked operator PayloadBuffer PDA
+/// 4: `[writable]`         challenger PayloadBuffer PDA
 /// 5: `[]`                 DelegationCluster PDA
 /// 6: `[writable]`         protocol fee vault
 #[inline(never)]
@@ -47,8 +47,8 @@ pub fn process_challenger_reveal(
         challenger, // force multi-line
         challenge,
         pending_commitment,
-        operator_state_buffer,
-        challenger_state_buffer,
+        operator_payload_buffer,
+        challenger_payload_buffer,
         delegation_cluster,
         protocol_fee_vault,
     ] = require_n_accounts!(accounts, 7);
@@ -92,21 +92,26 @@ pub fn process_challenger_reveal(
         clock.slot,
     )?;
 
-    validate_state_buffer(
-        operator_state_buffer,
+    validate_payload_buffer(
+        operator_payload_buffer,
         pending.operator_identity(),
-        pending.account_pubkey(),
-        pending.commit_seq(),
+        pending.operator_payload_generation(),
         pending.data_hash(),
+        Some(pending_commitment.address()),
     )?;
+    require_eq_keys!(
+        pending.operator_payload_buffer(),
+        operator_payload_buffer.address(),
+        ProgramError::InvalidAccountData
+    );
 
     let challenger_identity = *challenger.address();
-    validate_state_buffer(
-        challenger_state_buffer,
+    validate_payload_buffer(
+        challenger_payload_buffer,
         &challenger_identity,
-        pending.account_pubkey(),
-        pending.commit_seq(),
+        args.payload_generation(),
         args.data_hash(),
+        None,
     )?;
 
     let opened_state_hash =
@@ -165,10 +170,18 @@ pub fn process_challenger_reveal(
     *challenge_state.challenger_lamports_mut() = args.lamports();
     *challenge_state.challenger_owner_mut() = *args.owner();
     *challenge_state.challenger_data_hash_mut() = *args.data_hash();
-    *challenge_state.challenger_state_buffer_mut() =
-        *challenger_state_buffer.address();
+    *challenge_state.challenger_payload_buffer_mut() =
+        *challenger_payload_buffer.address();
+    *challenge_state.challenger_payload_generation_mut() =
+        args.payload_generation();
     *challenge_state.status_mut() = challenge_status;
     *challenge_state.outcome_mut() = challenge_outcome;
+
+    if !reopen_pending {
+        PayloadBuffer::decode_mut(challenger_payload_buffer)?
+            .locked_by_mut()
+            .set(Some(*challenge.address()));
+    }
 
     let mut pending = PendingCommitment::decode_mut(pending_commitment)?;
     *pending.status_mut() = pending_status;
@@ -321,44 +334,45 @@ fn validate_challenge(
     Ok(())
 }
 
-fn validate_state_buffer(
-    state_buffer: &AccountView,
+fn validate_payload_buffer(
+    payload_buffer: &AccountView,
     authority: &Address,
-    account_pubkey: &Address,
-    commit_seq: u32,
+    generation: u64,
     expected_data_hash: &[u8; 32],
+    expected_lock: Option<&Address>,
 ) -> ProgramResult {
-    let commit_seq_bytes = commit_seq.to_le_bytes();
+    require_owned_pda(payload_buffer, &crate::ID, "payload buffer")?;
+    let data = payload_buffer.try_borrow()?;
+    let state = PayloadBuffer::decode(data.as_ref())?;
+
     require_initialized_pda(
-        state_buffer,
+        payload_buffer,
         &[
-            STATE_BUFFER_SEED,
-            account_pubkey.as_ref(),
-            &commit_seq_bytes,
+            PAYLOAD_BUFFER_SEED,
             authority.as_ref(),
+            state.buffer_id().as_ref(),
         ],
         &crate::ID,
         false,
-        "state buffer",
+        "payload buffer",
     )?;
 
-    let data = state_buffer.try_borrow()?;
-    let state = StateBuffer::decode(data.as_ref())?;
-
-    if state.discriminator() != StateBuffer::DISCRIMINATOR {
+    if state.discriminator() != PayloadBuffer::DISCRIMINATOR {
         return Err(ProgramError::InvalidAccountData);
     }
     require_eq_keys!(state.authority(), authority, DlpError::InvalidAuthority);
-    require_eq_keys!(
-        state.account_pubkey(),
-        account_pubkey,
-        ProgramError::InvalidAccountData
-    );
     require_eq!(
-        state.commit_seq(),
-        commit_seq,
+        state.generation(),
+        generation,
         ProgramError::InvalidInstructionData
     );
+    match (state.locked_by(), expected_lock) {
+        (None, None) => {}
+        (Some(actual), Some(expected)) => {
+            require_eq_keys!(actual, expected, ProgramError::InvalidAccountData)
+        }
+        _ => return Err(DlpError::PayloadBufferInUse.into()),
+    }
     require_eq!(
         state.finalized(),
         true,

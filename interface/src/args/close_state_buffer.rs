@@ -1,14 +1,12 @@
-use wheels::variable_offset_layout;
+use solana_address::Address;
+use wheels::fixed_offset_layout;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[variable_offset_layout(buffer_offset = any)]
-pub struct CloseStateBufferArgs {
-    /// Commit sequence number that identifies the buffer and its possible commitment.
-    pub commit_seq: u32,
+#[fixed_offset_layout(buffer_offset = any)]
+pub struct CloseBufferArgs {
+    /// Caller-controlled identity used to derive the buffer PDA.
+    pub buffer_id: Address,
 
-    /// Canonical StateBuffer PDA bump. Set by the instruction builder.
-    pub state_buffer_bump: u8,
-
-    /// Canonical PendingCommitment PDA bump. Set by the instruction builder.
-    pub pending_commitment_bump: u8,
+    /// Canonical PayloadBuffer PDA bump. Set by the instruction builder.
+    pub payload_buffer_bump: u8,
 }

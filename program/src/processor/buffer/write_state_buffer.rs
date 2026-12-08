@@ -1,6 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    error::DlpError, pda::STATE_BUFFER_SEED, StateBuffer, WriteStateBufferArgs,
+    error::DlpError, pda::PAYLOAD_BUFFER_SEED, PayloadBuffer, WriteBufferArgs,
 };
 use pinocchio::{
     cpi::{Seed, Signer},
@@ -10,162 +10,151 @@ use pinocchio::{
 };
 use wheels::{
     layout::{Decodable, Encodable, MaxLenStorage},
-    require_eq, require_eq_keys, require_le, require_n_accounts, require_ne,
-    require_owned_by, require_signer,
+    require_eq, require_eq_keys, require_gt, require_le, require_n_accounts,
+    require_ne, require_signer,
 };
 
 use crate::{
-    legacy::processor::fast::utils::pda::create_pda_with_rent_exempt_lamports,
+    legacy::processor::fast::utils::pda::{
+        create_pda_with_rent_exempt_lamports, top_up_pda_rent,
+    },
     requires::{
         is_uninitialized_account, require_initialized_pda,
         require_uninitialized_pda, StandardCtx,
     },
 };
 
-/// Write payload bytes into a DLP-owned StateBuffer.
+/// Write opaque payload bytes into a reusable DLP-owned PayloadBuffer.
 ///
-/// This instruction is cluster-neutral. It only verifies that `authority` signs
-/// for its own canonical buffer; consuming instructions decide whether that
-/// authority may use the payload in their particular flow.
+/// The instruction is cluster-neutral and assigns no meaning to the payload.
+/// Any signer may create a buffer under its own authority; consumers decide
+/// whether that authority and generation are valid for their protocol flow.
 ///
-/// `WriteStateBuffer` is deliberately authority-neutral because both sides may
-/// use it:
+/// A newer generation resets the active payload, hash, and finalized flag while
+/// retaining allocated capacity. The recorded rent payer is fixed for the
+/// lifetime of the buffer and funds any later growth.
 ///
-/// - Direct flow: the validator uploads payload bytes for
-///   `CommitStaged` and large-account undelegation.
+/// `WriteBuffer` is deliberately authority-neutral because both sides may use
+/// it:
+///
+/// - Direct flow: the validator uploads payload bytes for `CommitStaged` and
+///   large-account undelegation.
 /// - Fraud-proof operator flow: the current validator/operator uploads and
 ///   finalizes its state before `ProposeCommitment`.
 /// - Fraud-proof challenger flow: the challenger uploads its state after
 ///   `RaiseChallenge` and before `ChallengerReveal`.
 ///
-/// `payer` may differ from `authority`. The first write records the payer, and
-/// every path that eventually closes the buffer must return its rent to that
-/// recorded account.
-///
 /// Accounts:
-/// 0: `[signer, writable]` payer for StateBuffer rent
+/// 0: `[signer, writable]` payer recorded for rent and later growth
 /// 1: `[signer]`           authority identity for this buffer
-/// 2: `[writable]`         StateBuffer PDA
-/// 3: `[]`                 delegated account whose bytes are being uploaded
-/// 4: `[]`                 system program, required by system CPI
+/// 2: `[writable]`         PayloadBuffer PDA
+/// 3: `[]`                 system program, required by system CPI
 #[inline(never)]
-pub fn process_write_state_buffer(
+pub fn process_write_buffer(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
     let [
         payer, // force multi-line
         authority,
-        state_buffer,
-        delegated_account,
+        payload_buffer,
         _system_program,
-    ] = require_n_accounts!(accounts, 5);
+    ] = require_n_accounts!(accounts, 4);
 
     require_signer!(payer);
     require_signer!(authority);
-    require_owned_by!(delegated_account, &crate::ID);
 
-    let args = WriteStateBufferArgs::decode(data)?;
+    let args = WriteBufferArgs::decode(data)?;
     let (offset, write_end) = validate_args(&args)?;
-
-    let commit_seq_bytes = args.commit_seq().to_le_bytes();
-    let state_buffer_seeds = [
-        STATE_BUFFER_SEED,
-        delegated_account.address().as_ref(),
-        &commit_seq_bytes,
+    let payload_buffer_seeds = [
+        PAYLOAD_BUFFER_SEED,
         authority.address().as_ref(),
+        args.buffer_id().as_ref(),
     ];
 
-    if is_uninitialized_account(state_buffer) {
+    if is_uninitialized_account(payload_buffer) {
         require_eq!(offset, 0, ProgramError::InvalidInstructionData);
 
-        let state_buffer_bump = require_uninitialized_pda(
-            state_buffer,
-            &state_buffer_seeds,
+        let payload_buffer_bump = require_uninitialized_pda(
+            payload_buffer,
+            &payload_buffer_seeds,
             &crate::ID,
             true,
-            StandardCtx::new("state buffer"),
+            StandardCtx::new("payload buffer"),
         )?;
-
         let initial_payload_capacity = (args.total_len() as usize)
-            .min(StateBuffer::MAX_INITIAL_PAYLOAD_LEN);
-
+            .min(PayloadBuffer::MAX_INITIAL_PAYLOAD_LEN);
         require_le!(
             write_end,
             initial_payload_capacity,
             ProgramError::InvalidInstructionData
         );
 
-        let initial_len = StateBuffer::MIN_DATA_LEN;
-        let final_len = StateBuffer::data_len_from_payload_capacity(
+        let final_len = PayloadBuffer::data_len_from_payload_capacity(
             args.total_len() as usize,
         )?;
-
-        // Note that rent_exempt_lamports is computed using final_len, not initial_len,
-        // because later writes can then avoid rent calculation and top-up transfer.
         let rent_exempt_lamports =
             Rent::get()?.try_minimum_balance(final_len)?;
 
         create_pda_with_rent_exempt_lamports(
-            state_buffer,
+            payload_buffer,
             &crate::ID,
-            initial_len,
+            PayloadBuffer::MIN_DATA_LEN,
             rent_exempt_lamports,
             &[Signer::from(&[
-                Seed::from(STATE_BUFFER_SEED),
-                Seed::from(delegated_account.address().as_ref()),
-                Seed::from(&commit_seq_bytes),
+                Seed::from(PAYLOAD_BUFFER_SEED),
                 Seed::from(authority.address().as_ref()),
-                Seed::from(&[state_buffer_bump]),
+                Seed::from(args.buffer_id().as_ref()),
+                Seed::from(&[payload_buffer_bump]),
             ])],
             payer,
         )?;
 
-        StateBuffer {
-            discriminator: StateBuffer::DISCRIMINATOR,
-            bump: state_buffer_bump,
+        PayloadBuffer {
+            discriminator: PayloadBuffer::DISCRIMINATOR,
+            bump: payload_buffer_bump,
             authority: *authority.address(),
             rent_payer: *payer.address(),
-            account_pubkey: *delegated_account.address(),
-            commit_seq: args.commit_seq(),
+            buffer_id: *args.buffer_id(),
+            generation: args.generation(),
+            locked_by: None,
             data_hash: [0; 32],
             total_len: args.total_len(),
             finalized: false,
-            payload_alignment_padding: [0; 2],
+            payload_alignment_padding: [0],
             payload: Vec::new(),
         }
-        .encode_to(state_buffer.try_borrow_mut()?.as_mut())?;
+        .encode_to(payload_buffer.try_borrow_mut()?.as_mut())?;
     } else {
         require_initialized_pda(
-            state_buffer,
-            &state_buffer_seeds,
+            payload_buffer,
+            &payload_buffer_seeds,
             &crate::ID,
             true,
-            "state buffer",
+            "payload buffer",
+        )?;
+        prepare_existing_generation(
+            payer,
+            authority,
+            payload_buffer,
+            &args,
+            offset,
         )?;
     }
 
-    write_chunk(
-        authority,
-        delegated_account,
-        state_buffer,
-        &args,
-        offset,
-        write_end,
-    )
+    write_chunk(payload_buffer, &args, offset, write_end)
 }
 
 fn validate_args(
-    args: &dpi::WriteStateBufferArgsView<'_>,
+    args: &dpi::WriteBufferArgsView<'_>,
 ) -> Result<(usize, usize), ProgramError> {
     require_le!(
         args.total_len(),
-        StateBuffer::MAX_TOTAL_PAYLOAD_LEN,
+        PayloadBuffer::MAX_TOTAL_PAYLOAD_LEN,
         ProgramError::InvalidInstructionData
     );
     let offset = args.offset() as usize;
 
-    // An account with no data can still carry lamports and require a commitment.
     if args.total_len() == 0 {
         require_eq!(
             args.chunk().len(),
@@ -184,7 +173,6 @@ fn validate_args(
     let write_end = offset
         .checked_add(args.chunk().len())
         .ok_or(DlpError::Overflow)?;
-
     require_le!(
         write_end,
         args.total_len() as usize,
@@ -194,25 +182,91 @@ fn validate_args(
     Ok((offset, write_end))
 }
 
-fn write_chunk(
+fn prepare_existing_generation(
+    payer: &AccountView,
     authority: &AccountView,
-    delegated_account: &AccountView,
-    state_buffer_account: &AccountView,
-    args: &dpi::WriteStateBufferArgsView<'_>,
+    payload_buffer_account: &AccountView,
+    args: &dpi::WriteBufferArgsView<'_>,
+    offset: usize,
+) -> ProgramResult {
+    let account_data = payload_buffer_account.try_borrow()?;
+    let state = PayloadBuffer::decode(account_data.as_ref())?;
+
+    require_eq!(
+        &state.discriminator(),
+        &PayloadBuffer::DISCRIMINATOR,
+        ProgramError::InvalidAccountData
+    );
+    require_eq_keys!(
+        state.authority(),
+        authority.address(),
+        DlpError::InvalidAuthority
+    );
+    require_eq_keys!(
+        state.rent_payer(),
+        payer.address(),
+        DlpError::InvalidPayloadBufferRentPayer
+    );
+    require_eq_keys!(
+        state.buffer_id(),
+        args.buffer_id(),
+        ProgramError::InvalidAccountData
+    );
+
+    if args.generation() == state.generation() {
+        require_eq!(
+            state.total_len(),
+            args.total_len(),
+            ProgramError::InvalidInstructionData
+        );
+        return Ok(());
+    }
+
+    require_gt!(
+        args.generation(),
+        state.generation(),
+        ProgramError::InvalidInstructionData
+    );
+    require_eq!(offset, 0, ProgramError::InvalidInstructionData);
+    require_eq!(
+        state.locked_by().is_none(),
+        true,
+        DlpError::PayloadBufferInUse
+    );
+
+    let payload_capacity = state.payload().capacity();
+    drop(account_data);
+
+    if args.total_len() as usize > payload_capacity {
+        top_up_pda_rent(
+            payer,
+            payload_buffer_account,
+            PayloadBuffer::data_len_from_payload_capacity(
+                args.total_len() as usize
+            )?,
+        )?;
+    }
+
+    let mut state = PayloadBuffer::decode_mut(payload_buffer_account)?;
+    state.generation_mut().set(args.generation());
+    *state.data_hash_mut() = [0; 32];
+    state.total_len_mut().set(args.total_len());
+    state.finalized_mut().set(false);
+    state.payload_mut().clear()
+}
+
+fn write_chunk(
+    payload_buffer_account: &AccountView,
+    args: &dpi::WriteBufferArgsView<'_>,
     offset: usize,
     write_end: usize,
 ) -> ProgramResult {
-    let state_fields = validate_state_buffer(
-        state_buffer_account,
-        authority,
-        delegated_account,
-        args,
-    )?;
+    let state_fields = validate_payload_buffer(payload_buffer_account, args)?;
 
-    // Treat exact overlap as an idempotent retry when the prior write landed.
+    // Exact overlap is an idempotent retry after the prior write landed.
     if offset < state_fields.payload_len {
         return validate_duplicate_chunk(
-            state_buffer_account,
+            payload_buffer_account,
             args.chunk(),
             offset,
             write_end,
@@ -232,22 +286,21 @@ fn write_chunk(
     );
 
     let resize_step = if state_fields.payload_capacity == 0 {
-        StateBuffer::MAX_INITIAL_PAYLOAD_LEN
+        PayloadBuffer::MAX_INITIAL_PAYLOAD_LEN
     } else {
-        StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE
+        PayloadBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE
     };
-
-    StateBuffer::decode_mut(&MaxLenStorage::new(
-        state_buffer_account,
-        StateBuffer::data_len_from_payload_capacity(state_fields.total_len)?,
+    PayloadBuffer::decode_mut(&MaxLenStorage::new(
+        payload_buffer_account,
+        PayloadBuffer::data_len_from_payload_capacity(state_fields.total_len)?,
         resize_step,
     ))?
     .payload_mut()
     .extend_from_slice(args.chunk())?;
 
     let data_hash = if write_end == state_fields.total_len {
-        let account_data = state_buffer_account.try_borrow()?;
-        let state = StateBuffer::decode(account_data.as_ref())?;
+        let account_data = payload_buffer_account.try_borrow()?;
+        let state = PayloadBuffer::decode(account_data.as_ref())?;
         let payload = state.payload();
         require_eq!(
             payload.len(),
@@ -260,48 +313,31 @@ fn write_chunk(
     };
 
     if let Some(data_hash) = data_hash {
-        let mut state_mut = StateBuffer::decode_mut(state_buffer_account)?;
-        *state_mut.data_hash_mut() = data_hash;
-        state_mut.finalized_mut().set(true);
+        let mut state = PayloadBuffer::decode_mut(payload_buffer_account)?;
+        *state.data_hash_mut() = data_hash;
+        state.finalized_mut().set(true);
     }
 
     Ok(())
 }
 
-struct StateBufferFields {
+struct PayloadBufferFields {
     total_len: usize,
     payload_len: usize,
     payload_capacity: usize,
     finalized: bool,
 }
 
-fn validate_state_buffer(
-    state_buffer_account: &AccountView,
-    authority: &AccountView,
-    delegated_account: &AccountView,
-    args: &dpi::WriteStateBufferArgsView<'_>,
-) -> Result<StateBufferFields, ProgramError> {
-    let account_data = state_buffer_account.try_borrow()?;
-    let state = StateBuffer::decode(account_data.as_ref())?;
+fn validate_payload_buffer(
+    payload_buffer_account: &AccountView,
+    args: &dpi::WriteBufferArgsView<'_>,
+) -> Result<PayloadBufferFields, ProgramError> {
+    let account_data = payload_buffer_account.try_borrow()?;
+    let state = PayloadBuffer::decode(account_data.as_ref())?;
 
     require_eq!(
-        &state.discriminator(),
-        &StateBuffer::DISCRIMINATOR,
-        ProgramError::InvalidAccountData
-    );
-    require_eq_keys!(
-        state.authority(),
-        authority.address(),
-        DlpError::InvalidAuthority
-    );
-    require_eq_keys!(
-        state.account_pubkey(),
-        delegated_account.address(),
-        ProgramError::InvalidAccountData
-    );
-    require_eq!(
-        state.commit_seq(),
-        args.commit_seq(),
+        state.generation(),
+        args.generation(),
         ProgramError::InvalidInstructionData
     );
     require_eq!(
@@ -311,7 +347,7 @@ fn validate_state_buffer(
     );
     require_eq!(
         &state.payload_alignment_padding(),
-        &[0; 2],
+        &[0],
         ProgramError::InvalidAccountData
     );
     require_le!(
@@ -319,20 +355,15 @@ fn validate_state_buffer(
         state.total_len() as usize,
         ProgramError::InvalidAccountData
     );
-    require_le!(
-        state.payload().capacity(),
-        state.total_len() as usize,
-        ProgramError::InvalidAccountData
-    );
     require_eq!(
         account_data.len(),
-        StateBuffer::data_len_from_payload_capacity(
+        PayloadBuffer::data_len_from_payload_capacity(
             state.payload().capacity()
         )?,
         ProgramError::InvalidAccountData
     );
 
-    Ok(StateBufferFields {
+    Ok(PayloadBufferFields {
         total_len: state.total_len() as usize,
         payload_len: state.payload().len(),
         payload_capacity: state.payload().capacity(),
@@ -341,7 +372,7 @@ fn validate_state_buffer(
 }
 
 fn validate_duplicate_chunk(
-    state_buffer_account: &AccountView,
+    payload_buffer_account: &AccountView,
     chunk: &[u8],
     offset: usize,
     write_end: usize,
@@ -349,11 +380,10 @@ fn validate_duplicate_chunk(
 ) -> ProgramResult {
     require_le!(write_end, payload_len, ProgramError::InvalidInstructionData);
 
-    let account_data = state_buffer_account.try_borrow()?;
-    let state = StateBuffer::decode(account_data.as_ref())?;
-    let payload = state.payload();
+    let account_data = payload_buffer_account.try_borrow()?;
+    let state = PayloadBuffer::decode(account_data.as_ref())?;
     require_eq!(
-        &payload.as_slice()[offset..write_end],
+        &state.payload().as_slice()[offset..write_end],
         chunk,
         ProgramError::InvalidInstructionData
     );

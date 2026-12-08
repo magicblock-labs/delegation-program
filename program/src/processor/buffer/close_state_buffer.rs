@@ -1,10 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    error::DlpError,
-    pda::{PENDING_COMMITMENT_SEED, STATE_BUFFER_SEED},
-    CloseStateBufferArgs, PendingCommitment, StateBuffer,
-    PENDING_COMMITMENT_STATUS_CANCELLED, PENDING_COMMITMENT_STATUS_EXPIRED,
-    PENDING_COMMITMENT_STATUS_FINALIZED,
+    error::DlpError, pda::PAYLOAD_BUFFER_SEED, CloseBufferArgs, PayloadBuffer,
 };
 use pinocchio::{
     address::address_eq, error::ProgramError, AccountView, ProgramResult,
@@ -16,62 +12,58 @@ use wheels::{
 
 use crate::requires::is_uninitialized_account;
 
-/// Close a StateBuffer and return its rent to the payer that created it.
+/// Close an unlocked PayloadBuffer and return its rent to its recorded payer.
+///
+/// The operation is idempotent so validator cleanup can safely retry it after
+/// an uncertain transaction result.
 ///
 /// Accounts:
 /// 0: `[signer]`   buffer authority
-/// 1: `[writable]` StateBuffer PDA
-/// 2: `[]`         delegated account identified by the buffer
-/// 3: `[writable]` stored StateBuffer rent payer
-/// 4: `[]`         PendingCommitment PDA, initialized or not
+/// 1: `[writable]` PayloadBuffer PDA, initialized or not
+/// 2: `[writable]` stored PayloadBuffer rent payer
 #[inline(never)]
-pub fn process_close_state_buffer(
+pub fn process_close_buffer(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
     let [
         authority, // force multi-line
-        state_buffer,
-        delegated_account,
+        payload_buffer,
         rent_payer,
-        pending_commitment,
-    ] = require_n_accounts!(accounts, 5);
+    ] = require_n_accounts!(accounts, 3);
 
     require_signer!(authority);
     require!(rent_payer.is_writable(), ProgramError::Immutable);
 
-    let args = CloseStateBufferArgs::decode(data)?;
-    let commit_seq = args.commit_seq().to_le_bytes();
-    let state_buffer_bump = [args.state_buffer_bump()];
+    let args = CloseBufferArgs::decode(data)?;
+    let payload_buffer_bump = [args.payload_buffer_bump()];
     dpi::require_pda!(
-        state_buffer,
+        payload_buffer,
         &[
-            STATE_BUFFER_SEED,
-            delegated_account.address().as_ref(),
-            &commit_seq,
+            PAYLOAD_BUFFER_SEED,
             authority.address().as_ref(),
-            &state_buffer_bump,
+            args.buffer_id().as_ref(),
+            &payload_buffer_bump,
         ],
         &crate::ID,
         true
     );
 
-    // The close operation is idempotent so cleanup can be retried safely.
-    if is_uninitialized_account(state_buffer) {
+    if is_uninitialized_account(payload_buffer) {
         return Ok(());
     }
 
-    require_owned_by!(state_buffer, &crate::ID);
-    let state_buffer_data = state_buffer.try_borrow()?;
-    let state = StateBuffer::decode(state_buffer_data.as_ref())?;
+    require_owned_by!(payload_buffer, &crate::ID);
+    let payload_buffer_data = payload_buffer.try_borrow()?;
+    let state = PayloadBuffer::decode(payload_buffer_data.as_ref())?;
     require_eq!(
         &state.discriminator(),
-        &StateBuffer::DISCRIMINATOR,
+        &PayloadBuffer::DISCRIMINATOR,
         ProgramError::InvalidAccountData
     );
     require_eq!(
         state.bump(),
-        args.state_buffer_bump(),
+        args.payload_buffer_bump(),
         ProgramError::InvalidAccountData
     );
     require_eq_keys!(
@@ -80,73 +72,27 @@ pub fn process_close_state_buffer(
         DlpError::InvalidAuthority
     );
     require_eq_keys!(
-        state.account_pubkey(),
-        delegated_account.address(),
+        state.buffer_id(),
+        args.buffer_id(),
         ProgramError::InvalidAccountData
-    );
-    require_eq!(
-        state.commit_seq(),
-        args.commit_seq(),
-        ProgramError::InvalidInstructionData
     );
     require_eq_keys!(
         state.rent_payer(),
         rent_payer.address(),
-        DlpError::InvalidStateBufferRentPayer
+        DlpError::InvalidPayloadBufferRentPayer
     );
+    require!(state.locked_by().is_none(), DlpError::PayloadBufferInUse);
 
-    let pending_commitment_bump = [args.pending_commitment_bump()];
-    dpi::require_pda!(
-        pending_commitment,
-        &[
-            PENDING_COMMITMENT_SEED,
-            delegated_account.address().as_ref(),
-            &commit_seq,
-            &pending_commitment_bump,
-        ],
-        &crate::ID,
-        false
-    );
-    if !is_uninitialized_account(pending_commitment) {
-        require_owned_by!(pending_commitment, &crate::ID);
-        let pending_data = pending_commitment.try_borrow()?;
-        let pending = PendingCommitment::decode(pending_data.as_ref())?;
-        require_eq!(
-            &pending.discriminator(),
-            &PendingCommitment::DISCRIMINATOR,
-            ProgramError::InvalidAccountData
-        );
-        require_eq_keys!(
-            pending.account_pubkey(),
-            delegated_account.address(),
-            ProgramError::InvalidAccountData
-        );
-        require_eq!(
-            pending.commit_seq(),
-            args.commit_seq(),
-            ProgramError::InvalidAccountData
-        );
-        require!(
-            matches!(
-                pending.status(),
-                PENDING_COMMITMENT_STATUS_FINALIZED
-                    | PENDING_COMMITMENT_STATUS_EXPIRED
-                    | PENDING_COMMITMENT_STATUS_CANCELLED
-            ),
-            DlpError::StateBufferInUse
-        );
-    }
-
-    drop(state_buffer_data);
+    drop(payload_buffer_data);
     rent_payer.set_lamports(
         rent_payer
             .lamports()
-            .checked_add(state_buffer.lamports())
+            .checked_add(payload_buffer.lamports())
             .ok_or(DlpError::Overflow)?,
     );
-    state_buffer.set_lamports(0);
+    payload_buffer.set_lamports(0);
     unsafe {
-        state_buffer.assign(&pinocchio_system::ID);
+        payload_buffer.assign(&pinocchio_system::ID);
     }
-    state_buffer.resize(0)
+    payload_buffer.resize(0)
 }

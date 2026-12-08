@@ -4,38 +4,29 @@ use solana_program::{
 };
 use wheels::{layout::Encodable, DataLayoutError};
 
-use crate::{
-    pda::{pending_commitment_pda_with_bump, state_buffer_pda_with_bump},
-    CloseStateBufferArgs,
-};
+use crate::{pda::payload_buffer_pda_with_bump, CloseBufferArgs};
 
-/// Builds an instruction that closes one StateBuffer.
-pub fn close_state_buffer(
+/// Builds an instruction that closes one PayloadBuffer.
+pub fn close_buffer(
     authority: Pubkey,
-    account: Pubkey,
-    commit_seq: u32,
+    buffer_id: Pubkey,
     rent_payer: Pubkey,
 ) -> Result<Instruction, DataLayoutError> {
-    let (state_buffer, state_buffer_bump) =
-        state_buffer_pda_with_bump(&account, commit_seq, &authority);
-    let (pending_commitment, pending_commitment_bump) =
-        pending_commitment_pda_with_bump(&account, commit_seq);
+    let (payload_buffer, payload_buffer_bump) =
+        payload_buffer_pda_with_bump(&authority, &buffer_id);
 
     Ok(Instruction {
         program_id: crate::ID,
         accounts: vec![
             AccountMeta::new_readonly(authority, true),
-            AccountMeta::new(state_buffer, false),
-            AccountMeta::new_readonly(account, false),
+            AccountMeta::new(payload_buffer, false),
             AccountMeta::new(rent_payer, false),
-            AccountMeta::new_readonly(pending_commitment, false),
         ],
         data: [
-            dpi::Instruction::CloseStateBuffer.to_vec(),
-            CloseStateBufferArgs {
-                commit_seq,
-                state_buffer_bump,
-                pending_commitment_bump,
+            dpi::Instruction::CloseBuffer.to_vec(),
+            CloseBufferArgs {
+                buffer_id,
+                payload_buffer_bump,
             }
             .encode()?,
         ]

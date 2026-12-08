@@ -1,7 +1,7 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::DELEGATION_STATE_SEED, DelegationCluster,
-    DelegationState, ResizeDelegatedAccountArgs, StateBuffer, SurplusVault,
+    DelegationState, PayloadBuffer, ResizeDelegatedAccountArgs, SurplusVault,
     UndelegationRequester,
 };
 use pinocchio::{
@@ -129,7 +129,7 @@ pub fn process_resize_delegated_account(
         };
     require_le!(
         target_data_len,
-        StateBuffer::MAX_ACCOUNT_DATA_LEN,
+        PayloadBuffer::MAX_ACCOUNT_DATA_LEN,
         ProgramError::InvalidInstructionData
     );
     validate_commit_state(delegation_cluster, &state.as_view(), commit_seq)?;

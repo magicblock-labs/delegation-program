@@ -5,11 +5,11 @@ use solana_program::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
-use crate::{pda::state_buffer_pda, WriteStateBufferArgs};
+use crate::{pda::payload_buffer_pda, WriteBufferArgs};
 
-/// Builds one chunk write to a DLP-owned state buffer.
+/// Builds one chunk write to a DLP-owned payload buffer.
 ///
-/// `WriteStateBuffer` is shared by Direct and fraud-proof flows. The expected
+/// `WriteBuffer` is shared by Direct and fraud-proof flows. The expected
 /// authority depends on how the buffer will be consumed:
 ///
 /// - a Direct-cluster validator stages bytes for `CommitStaged` or
@@ -29,26 +29,23 @@ use crate::{pda::state_buffer_pda, WriteStateBufferArgs};
 /// buffer is eventually closed, its rent must return to the recorded payer. Our
 /// previous code violated that contract by returning rent to the validator when
 /// buffered undelegation closed a buffer funded by another account.
-pub fn write_state_buffer(
+pub fn write_buffer(
     payer: Pubkey,
     authority: Pubkey,
-    account: Pubkey,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) -> Instruction {
+    let payload_buffer = payload_buffer_pda(&authority, &args.buffer_id);
+
     Instruction {
         program_id: crate::ID,
         accounts: vec![
             AccountMeta::new(payer, true),
             AccountMeta::new_readonly(authority, true),
-            AccountMeta::new(
-                state_buffer_pda(&account, args.commit_seq, &authority),
-                false,
-            ),
-            AccountMeta::new_readonly(account, false),
+            AccountMeta::new(payload_buffer, false),
             AccountMeta::new_readonly(system_program::id(), false),
         ],
         data: [
-            dpi::Instruction::WriteStateBuffer.to_vec(),
+            dpi::Instruction::WriteBuffer.to_vec(),
             args.encode().unwrap(),
         ]
         .concat(),

@@ -197,11 +197,11 @@ pub enum DlpError {
     #[error("Account data is too large for one-step undelegation")]
     AccountDataTooLargeForUndelegation = 57,
 
-    #[error("Invalid StateBuffer rent payer")]
-    InvalidStateBufferRentPayer = 58,
+    #[error("Invalid PayloadBuffer rent payer")]
+    InvalidPayloadBufferRentPayer = 58,
 
-    #[error("StateBuffer is still required by a live commitment")]
-    StateBufferInUse = 59,
+    #[error("PayloadBuffer is still required by a live commitment")]
+    PayloadBufferInUse = 59,
 
     #[error("Cluster surplus vault cannot cover the requested balance")]
     InsufficientSurplusVaultBalance = 60,

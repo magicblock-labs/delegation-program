@@ -2,20 +2,20 @@ use delegation_program_interface as dpi;
 use dpi::{
     instruction::{
         propose_commitment, register_operator, register_verifier,
-        update_delegation_cluster, update_verifier_registry,
-        write_state_buffer,
+        update_delegation_cluster, update_verifier_registry, write_buffer,
     },
     legacy::pda::{
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account,
     },
     pda::{
-        delegation_cluster_pda, pending_commitment_pda, verifier_registry_pda,
+        delegation_cluster_pda, payload_buffer_pda, pending_commitment_pda,
+        verifier_registry_pda,
     },
     ChallengeConfig, PendingCommitment, ProposeCommitmentArgs,
     RegisterOperatorArgs, RegisterVerifierArgs, UpdateDelegationClusterArgs,
     UpdateVerifierRegistryArgs, VerifierRegistry, VerifierRegistryAction,
-    WriteStateBufferArgs, PENDING_COMMITMENT_STATUS_ACTIVE,
+    WriteBufferArgs, PENDING_COMMITMENT_STATUS_ACTIVE,
 };
 use solana_program::native_token::LAMPORTS_PER_SOL;
 use solana_program_test::{
@@ -171,6 +171,7 @@ async fn test_propose_commitment_fails_without_validator_signature() {
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
+        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
         args,
     );
     ix.accounts[0].is_signer = false;
@@ -225,7 +226,7 @@ async fn test_propose_commitment_rejects_verifier_below_updated_minimum() {
 }
 
 #[tokio::test]
-async fn test_propose_commitment_fails_without_state_buffer() {
+async fn test_propose_commitment_fails_without_payload_buffer() {
     let mut env = setup_propose_commitment_env(ProposeCommitmentSetup {
         verifier_count: 2,
         register_operator_as_verifier: true,
@@ -275,13 +276,15 @@ async fn test_propose_commitment_rejects_out_of_order_commit_seq() {
     .await;
     let mut args = propose_commitment_args();
     args.commit_seq = 2;
+    args.payload_generation = 2;
     write_state(
         &mut env.banks,
         &env.payer,
         &env.operator,
         env.delegated_account,
-        WriteStateBufferArgs {
-            commit_seq: args.commit_seq,
+        WriteBufferArgs {
+            buffer_id: env.delegated_account,
+            generation: args.payload_generation,
             total_len: state_data().len() as u32,
             offset: 0,
             chunk: state_data(),
@@ -443,8 +446,9 @@ async fn setup_propose_commitment_env(
         &payer,
         &operator,
         delegated_account,
-        WriteStateBufferArgs {
-            commit_seq: propose_commitment_args().commit_seq,
+        WriteBufferArgs {
+            buffer_id: delegated_account,
+            generation: propose_commitment_args().payload_generation,
             total_len: state_data().len() as u32,
             offset: 0,
             chunk: state_data(),
@@ -548,6 +552,7 @@ async fn register_and_add_verifier(
 fn propose_commitment_args() -> ProposeCommitmentArgs {
     ProposeCommitmentArgs {
         commit_seq: 1,
+        payload_generation: 1,
         lamports: 1_000,
         owner: Pubkey::new_from_array([7; 32]),
         allow_undelegation: false,
@@ -561,15 +566,15 @@ async fn write_state(
     payer: &Keypair,
     operator: &Keypair,
     account: Pubkey,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) {
     let latest_blockhash: Hash = banks.get_latest_blockhash().await.unwrap();
     let blockhash = banks
         .get_new_latest_blockhash(&latest_blockhash)
         .await
         .unwrap();
-    let ix =
-        write_state_buffer(payer.pubkey(), operator.pubkey(), account, args);
+    debug_assert_eq!(args.buffer_id, account);
+    let ix = write_buffer(payer.pubkey(), operator.pubkey(), args);
     let tx = Transaction::new_signed_with_payer(
         &[ix],
         Some(&payer.pubkey()),
@@ -604,6 +609,7 @@ async fn propose(
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
+        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
         args,
     );
     let tx = Transaction::new_signed_with_payer(

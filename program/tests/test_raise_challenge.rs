@@ -3,18 +3,17 @@ use dpi::{
     instruction::{
         approve_commitment, finalize_commitment, propose_commitment,
         raise_challenge, register_operator, register_verifier,
-        update_delegation_cluster, update_verifier_registry,
-        write_state_buffer,
+        update_delegation_cluster, update_verifier_registry, write_buffer,
     },
     legacy::pda::{
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account,
     },
-    pda::{challenge_pda, pending_commitment_pda},
+    pda::{challenge_pda, payload_buffer_pda, pending_commitment_pda},
     Challenge, ChallengeConfig, PendingCommitment, ProposeCommitmentArgs,
     RaiseChallengeArgs, RegisterOperatorArgs, RegisterVerifierArgs,
     UpdateDelegationClusterArgs, UpdateVerifierRegistryArgs,
-    VerifierRegistryAction, WriteStateBufferArgs, CHALLENGE_OUTCOME_NONE,
+    VerifierRegistryAction, WriteBufferArgs, CHALLENGE_OUTCOME_NONE,
     CHALLENGE_STATUS_AWAITING_REVEAL,
     PENDING_COMMITMENT_STATUS_AWAITING_CHALLENGER_REVEAL,
 };
@@ -84,7 +83,7 @@ async fn test_raise_challenge() {
     assert_eq!(challenge.challenger_lamports(), 0);
     assert_eq!(*challenge.challenger_owner(), Pubkey::default());
     assert_eq!(*challenge.challenger_data_hash(), [0; 32]);
-    assert_eq!(*challenge.challenger_state_buffer(), Pubkey::default());
+    assert_eq!(*challenge.challenger_payload_buffer(), Pubkey::default());
     assert_eq!(challenge.challenger_stake_lamports(), args.stake_lamports);
     assert_eq!(
         challenge.reveal_deadline_slot(),
@@ -343,8 +342,9 @@ async fn setup_raise_challenge_env() -> RaiseChallengeEnv {
         &mut context,
         &operator,
         delegated_account,
-        WriteStateBufferArgs {
-            commit_seq,
+        WriteBufferArgs {
+            buffer_id: delegated_account,
+            generation: commit_seq as u64,
             total_len: final_state_data.len() as u32,
             offset: 0,
             chunk: final_state_data.clone(),
@@ -373,8 +373,10 @@ async fn propose(env: &mut RaiseChallengeEnv) -> Result<(), BanksClientError> {
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
+        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
         ProposeCommitmentArgs {
             commit_seq: env.commit_seq,
+            payload_generation: env.commit_seq as u64,
             lamports: env.committed_lamports,
             owner: env.committed_owner,
             allow_undelegation: false,
@@ -418,6 +420,7 @@ async fn finalize(env: &mut RaiseChallengeEnv) -> Result<(), BanksClientError> {
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
     );
 
     process_ix(&mut env.context, ix, &[&env.operator]).await
@@ -472,14 +475,10 @@ async fn write_state(
     context: &mut ProgramTestContext,
     operator: &Keypair,
     account: Pubkey,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    let ix = write_state_buffer(
-        context.payer.pubkey(),
-        operator.pubkey(),
-        account,
-        args,
-    );
+    debug_assert_eq!(args.buffer_id, account);
+    let ix = write_buffer(context.payer.pubkey(), operator.pubkey(), args);
 
     process_ix(context, ix, &[operator]).await
 }

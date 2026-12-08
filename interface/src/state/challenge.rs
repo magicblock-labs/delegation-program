@@ -50,8 +50,11 @@ pub struct Challenge {
     /// Challenger-revealed account data hash. Zero until reveal.
     pub challenger_data_hash: [u8; 32],
 
-    /// Challenger StateBuffer PDA used for reveal. Default pubkey until reveal.
-    pub challenger_state_buffer: Address,
+    /// Challenger PayloadBuffer used for reveal. Default pubkey until reveal.
+    pub challenger_payload_buffer: Address,
+
+    /// Exact PayloadBuffer generation used for reveal. Zero until reveal.
+    pub challenger_payload_generation: u64,
 
     /// Lamports locked in this challenge account.
     pub challenger_stake_lamports: u64,

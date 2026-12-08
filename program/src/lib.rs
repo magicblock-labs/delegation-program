@@ -83,8 +83,8 @@ pub fn fast_process_instruction(
             accounts,
             instruction_data,
         ));
-    } else if tag == dpi::Instruction::WriteStateBuffer as u8 {
-        return Some(processor::process_write_state_buffer(
+    } else if tag == dpi::Instruction::WriteBuffer as u8 {
+        return Some(processor::process_write_buffer(
             accounts,
             instruction_data,
         ));

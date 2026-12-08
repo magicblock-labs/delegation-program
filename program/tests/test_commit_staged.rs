@@ -3,17 +3,16 @@ use delegation_program_interface as dpi;
 use dpi::{
     diff::compute_diff,
     instruction::{
-        close_state_buffer, commit_inline, commit_staged,
-        resize_delegated_account, resize_delegated_account_instructions,
-        write_state_buffer,
+        close_buffer, commit_inline, commit_staged, resize_delegated_account,
+        resize_delegated_account_instructions, write_buffer,
     },
     pda::{
-        delegation_cluster_pda, delegation_state_pda, state_buffer_pda,
+        delegation_cluster_pda, delegation_state_pda, payload_buffer_pda,
         surplus_vault_pda, SURPLUS_VAULT_SEED,
     },
     CommitInlineArgs, CommitPayloadKind, CommitStagedArgs, DelegationCluster,
-    DelegationState, StateBuffer, SurplusVault, UndelegationRequester,
-    WriteStateBufferArgs,
+    DelegationState, PayloadBuffer, SurplusVault, UndelegationRequester,
+    WriteBufferArgs,
 };
 use solana_program::{
     native_token::LAMPORTS_PER_SOL, pubkey::Pubkey, rent::Rent,
@@ -87,10 +86,9 @@ async fn test_commit_staged_applies_large_chunked_payload() {
     let state = DelegationState::decode(&state_account.data).unwrap();
     let buffer_account = context
         .banks
-        .get_account(state_buffer_pda(
-            &context.delegated_account,
-            1,
+        .get_account(payload_buffer_pda(
             &context.current_validator.pubkey(),
+            &context.delegated_account,
         ))
         .await
         .unwrap()
@@ -106,16 +104,15 @@ async fn test_commit_staged_applies_large_chunked_payload() {
         context.banks.get_balance(surplus_vault).await.unwrap(),
         surplus_vault_lamports - (target_rent - initial_rent)
     );
-    assert!(StateBuffer::decode(&buffer_account.data)
+    assert!(PayloadBuffer::decode(&buffer_account.data)
         .unwrap()
         .finalized());
 
     submit_instructions(
         &context,
-        vec![close_state_buffer(
+        vec![close_buffer(
             context.current_validator.pubkey(),
             context.delegated_account,
-            1,
             context.payer.pubkey(),
         )
         .unwrap()],
@@ -124,10 +121,9 @@ async fn test_commit_staged_applies_large_chunked_payload() {
     .unwrap();
     assert!(context
         .banks
-        .get_account(state_buffer_pda(
-            &context.delegated_account,
-            1,
+        .get_account(payload_buffer_pda(
             &context.current_validator.pubkey(),
+            &context.delegated_account,
         ))
         .await
         .unwrap()
@@ -559,12 +555,12 @@ async fn test_commit_staged_applies_aligned_diff() {
 async fn test_commit_staged_rejects_incomplete_upload() {
     let context = setup_test(b"initial data").await;
     let payload = b"incomplete buffered state";
-    let instruction = write_state_buffer(
+    let instruction = write_buffer(
         context.payer.pubkey(),
         context.current_validator.pubkey(),
-        context.delegated_account,
-        WriteStateBufferArgs {
-            commit_seq: 1,
+        WriteBufferArgs {
+            buffer_id: context.delegated_account,
+            generation: 1,
             total_len: payload.len() as u32,
             offset: 0,
             chunk: payload[..8].to_vec(),
@@ -608,8 +604,13 @@ fn finalize_instruction(
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
+        payload_buffer_pda(
+            &context.current_validator.pubkey(),
+            &context.delegated_account,
+        ),
         CommitStagedArgs {
             commit_seq,
+            payload_generation: commit_seq as u64,
             allow_undelegation: false,
             payload_kind: payload_kind.value(),
         },
@@ -625,12 +626,12 @@ async fn upload_payload(
     let mut offset = 0;
     while offset < payload.len() {
         let end = (offset + 512).min(payload.len());
-        let instruction = write_state_buffer(
+        let instruction = write_buffer(
             context.payer.pubkey(),
             context.current_validator.pubkey(),
-            context.delegated_account,
-            WriteStateBufferArgs {
-                commit_seq,
+            WriteBufferArgs {
+                buffer_id: context.delegated_account,
+                generation: commit_seq as u64,
                 total_len: payload.len() as u32,
                 offset: offset as u32,
                 chunk: payload[offset..end].to_vec(),

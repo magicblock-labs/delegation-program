@@ -3,36 +3,44 @@ use wheels::fixed_offset_layout;
 
 use crate::error::DlpError;
 
-/// Chunked account-state transport shared by Direct and fraud-proof flows.
+/// Reusable opaque payload storage shared by Direct and fraud-proof flows.
 ///
-/// PDA: `["state-buffer", account, commit_seq, authority]`.
-/// Created by `WriteStateBuffer`. Creating one does not grant `authority` a
-/// protocol role; the instruction that consumes the buffer authorizes its use.
-/// Closed by `CloseStateBuffer`, or by a consuming instruction such as buffered
-/// `Undelegate`, with all remaining rent returned to `rent_payer`.
+/// PDA: `["payload-buffer", authority, buffer_id]`.
+///
+/// `WriteBuffer` assigns no meaning to the payload. Consumers decide whether
+/// the bytes contain one state, several states, diffs, or another format.
+/// Starting a newer generation resets the active payload while retaining the
+/// account's allocated capacity. A protocol lock prevents reuse while a
+/// fraud-proof account still depends on the current generation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[fixed_offset_layout(buffer_offset = 0)]
-pub struct StateBuffer {
+pub struct PayloadBuffer {
     /// Account type marker.
     pub discriminator: [u8; 8],
 
     /// Canonical PDA bump for this buffer.
     pub bump: u8,
 
-    /// Writer that owns this opened buffer.
-    ///
-    /// This is the operator identity for an operator commitment buffer, or the
-    /// challenger identity for a challenger dispute buffer.
+    /// Writer allowed to upload new generations and close this buffer.
     pub authority: Address,
 
     /// Account that funded this buffer and receives its reclaimed rent.
     pub rent_payer: Address,
 
-    /// Delegated account whose payload is stored after this header.
-    pub account_pubkey: Address,
+    /// Caller-controlled identity used in the PDA derivation.
+    pub buffer_id: Address,
 
-    /// Commit sequence number that identifies this opened buffer.
-    pub commit_seq: u32,
+    /// Current caller-controlled generation.
+    ///
+    /// A newer generation invalidates delayed writes and consumers from older
+    /// uses of the same account.
+    pub generation: u64,
+
+    /// Protocol account that currently depends on this generation.
+    ///
+    /// Direct consumers leave this empty. Fraud-proof consumers set it to the
+    /// PendingCommitment or Challenge that must retain the payload.
+    pub locked_by: Option<Address>,
 
     /// Hash of the finalized payload. Zero until finalized.
     pub data_hash: [u8; 32],
@@ -40,11 +48,11 @@ pub struct StateBuffer {
     /// Expected final byte length of the payload.
     pub total_len: u32,
 
-    /// Once true, buffer content cannot change except exact duplicate retries.
+    /// Once true, this generation cannot change except exact duplicate retries.
     pub finalized: bool,
 
     /// Keeps `payload` four-byte aligned for zero-copy diff decoding.
-    pub payload_alignment_padding: [u8; 2],
+    pub payload_alignment_padding: [u8; 1],
 
     /// Active payload bytes for commitment, challenge, or direct finalization.
     ///
@@ -57,13 +65,13 @@ pub struct StateBuffer {
     pub payload: Vec<u8>,
 }
 
-impl StateBuffer {
-    pub const DISCRIMINATOR: [u8; 8] = *b"v2sbuf00";
+impl PayloadBuffer {
+    pub const DISCRIMINATOR: [u8; 8] = *b"v2pbuf00";
 
-    /// Maximum account data bytes a StateBuffer PDA may allocate.
+    /// Maximum account data bytes a PayloadBuffer PDA may allocate.
     pub const MAX_ACCOUNT_DATA_LEN: usize = 10 * 1024 * 1024;
 
-    /// Maximum account data bytes a StateBuffer PDA may grow in one write.
+    /// Maximum account data bytes a PayloadBuffer PDA may grow in one write.
     pub const MAX_ACCOUNT_DATA_GROWTH_PER_WRITE: usize = 10_240;
 
     /// Byte length of the extendable payload length header.
@@ -84,7 +92,7 @@ impl StateBuffer {
     /// Offset where payload bytes begin in account data.
     pub const PAYLOAD_BYTES_OFFSET: usize = Self::MIN_DATA_LEN;
 
-    /// Maximum payload bytes allocated when a StateBuffer PDA is created.
+    /// Maximum payload bytes allocated when a PayloadBuffer PDA is created.
     pub const MAX_INITIAL_PAYLOAD_LEN: usize =
         Self::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE - Self::PAYLOAD_BYTES_OFFSET;
 

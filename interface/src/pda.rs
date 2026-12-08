@@ -6,7 +6,7 @@ pub const SURPLUS_VAULT_SEED: &[u8] = b"surplus-vault";
 pub const OPERATOR_BOND_SEED: &[u8] = b"operator-bond";
 pub const VERIFIER_BOND_SEED: &[u8] = b"verifier-bond";
 pub const VERIFIER_REGISTRY_SEED: &[u8] = b"verifier-registry";
-pub const STATE_BUFFER_SEED: &[u8] = b"state-buffer";
+pub const PAYLOAD_BUFFER_SEED: &[u8] = b"payload-buffer";
 pub const PENDING_COMMITMENT_SEED: &[u8] = b"pending-commitment";
 pub const CHALLENGE_SEED: &[u8] = b"challenge";
 pub const PROTOCOL_FEES_VAULT_SEED: &[u8] = b"fees-vault";
@@ -96,26 +96,16 @@ pub fn verifier_bond_pda(
     .0
 }
 
-pub fn state_buffer_pda(
-    account: &Address,
-    commit_seq: u32,
-    authority: &Address,
-) -> Address {
-    state_buffer_pda_with_bump(account, commit_seq, authority).0
+pub fn payload_buffer_pda(authority: &Address, buffer_id: &Address) -> Address {
+    payload_buffer_pda_with_bump(authority, buffer_id).0
 }
 
-pub fn state_buffer_pda_with_bump(
-    account: &Address,
-    commit_seq: u32,
+pub fn payload_buffer_pda_with_bump(
     authority: &Address,
+    buffer_id: &Address,
 ) -> (Address, u8) {
     Address::find_program_address(
-        &[
-            STATE_BUFFER_SEED,
-            account.as_ref(),
-            &commit_seq.to_le_bytes(),
-            authority.as_ref(),
-        ],
+        &[PAYLOAD_BUFFER_SEED, authority.as_ref(), buffer_id.as_ref()],
         &crate::ID,
     )
 }
