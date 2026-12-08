@@ -37,11 +37,14 @@ use crate::{
 /// 3: `[]`                 system program, required by system CPI
 /// 4: `[writable]`         cluster protocol fee vault
 /// 5: `[writable]`         cluster SurplusVault PDA
+/// 6: `[]`                 shared source buffer
 ///
-/// The following account triplet is repeated for each delegated account:
+/// The following account pair is repeated for each delegated account:
 /// - `[signer, writable]` delegated account, signed by its owner program
-/// - `[]`                 owner-selected source buffer
 /// - `[writable]`         DelegationState PDA
+///
+/// The source buffer contains each delegated account's bytes contiguously in
+/// the same order as the account pairs. Its complete data must be consumed.
 ///
 /// In the normal owner-program CPI flow, each delegated PDA needs one signer-seed
 /// group passed to `invoke_signed`. Solana accepts at most 16 PDA signer-seed
@@ -56,18 +59,23 @@ pub fn process_delegate(
 ) -> ProgramResult {
     let (
         [payer, original_owner, delegation_cluster, _system_program, protocol_fee_vault, surplus_vault],
-        account_triplets,
+        remaining_accounts,
     ) = require_n_accounts_with_optionals!(accounts, 6);
+
+    let Some((source_buffer, account_pairs)) = remaining_accounts.split_first()
+    else {
+        return Err(ProgramError::NotEnoughAccountKeys);
+    };
 
     require_signer!(payer);
 
     require!(data.is_empty(), ProgramError::InvalidInstructionData);
     require!(
-        !account_triplets.is_empty(),
+        !account_pairs.is_empty(),
         ProgramError::InvalidInstructionData
     );
     require_eq!(
-        account_triplets.len() % 3,
+        account_pairs.len() % 2,
         0,
         ProgramError::InvalidInstructionData
     );
@@ -119,19 +127,19 @@ pub fn process_delegate(
     //   authorized the delegation. That authority can also choose the program
     //   to which the account will later be returned;
     //
-    // - delegate-buffer PDA derivation, bump, owner, and writability: the
-    //   authorized owner can choose arbitrary account bytes before delegation,
-    //   so authenticating where those same bytes were staged grants no extra
-    //   security. Delegate only reads the buffer and retains the exact-length
-    //   check required by `copy_from_slice`.
+    // - source-buffer address, owner, and writability: the authorized owner can
+    //   choose arbitrary account bytes before delegation, so authenticating
+    //   where those same bytes were staged grants no extra security. Delegate
+    //   only reads the buffer and requires its complete payload to be consumed.
     //
     // The delegated account must still be a signer owned by DLP, and the
     // canonical DelegationState is still derived and validated below. Any check
     // not listed here must not be assumed safe to omit.
-    for account_triplet in account_triplets.chunks_exact(3) {
-        let [delegated_account, delegate_buffer, delegation_state] =
-            account_triplet
-        else {
+    let source_buffer_data = source_buffer.try_borrow()?;
+    let mut remaining_source = source_buffer_data.as_ref();
+
+    for account_pair in account_pairs.chunks_exact(2) {
+        let [delegated_account, delegation_state] = account_pair else {
             return Err(ProgramError::InvalidInstructionData);
         };
 
@@ -223,20 +231,26 @@ pub fn process_delegate(
             UndelegationRequester::None.value();
         state.resize_args_mut().set(None)?;
 
-        require_eq!(
-            delegate_buffer.data_len(),
-            delegated_account.data_len(),
-            ProgramError::InvalidAccountData
-        );
-        if !delegate_buffer.is_data_empty() {
+        let Some((account_data, source_tail)) =
+            remaining_source.split_at_checked(delegated_account.data_len())
+        else {
+            return Err(ProgramError::InvalidAccountData);
+        };
+        if !account_data.is_empty() {
             delegated_account
                 .try_borrow_mut()?
-                .copy_from_slice(delegate_buffer.try_borrow()?.as_ref());
+                .copy_from_slice(account_data);
         }
+        remaining_source = source_tail;
 
         delegated_account.lamports_decrement_by(surplus_lamports)?;
         surplus_vault.lamports_increment_by(surplus_lamports)?;
     }
+
+    require!(
+        remaining_source.is_empty(),
+        ProgramError::InvalidAccountData
+    );
 
     Ok(())
 }
