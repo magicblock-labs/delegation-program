@@ -2,7 +2,7 @@
 // position after the one-byte tag.
 
 mod challenger_reveal;
-mod close_state_buffer;
+mod close_buffer;
 mod commit_inline;
 mod commit_staged;
 mod init_delegation_cluster;
@@ -15,10 +15,10 @@ mod resolve_dispute;
 mod undelegate;
 mod update_delegation_cluster;
 mod update_verifier_registry;
-mod write_state_buffer;
+mod write_buffer;
 
 pub use challenger_reveal::*;
-pub use close_state_buffer::*;
+pub use close_buffer::*;
 pub use commit_inline::*;
 pub use commit_staged::*;
 pub use init_delegation_cluster::*;
@@ -31,4 +31,4 @@ pub use resolve_dispute::*;
 pub use undelegate::*;
 pub use update_delegation_cluster::*;
 pub use update_verifier_registry::*;
-pub use write_state_buffer::*;
+pub use write_buffer::*;
