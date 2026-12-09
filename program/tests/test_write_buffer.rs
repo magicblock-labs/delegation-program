@@ -30,9 +30,9 @@ async fn test_write_buffer_unregistered_authority_one_chunk_finalizes() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: data.len() as u32,
             offset: 0,
@@ -42,8 +42,10 @@ async fn test_write_buffer_unregistered_authority_one_chunk_finalizes() {
     .await
     .unwrap();
 
-    let payload_buffer =
-        payload_buffer_pda(&env.writer.pubkey(), &env.delegated.pubkey());
+    let payload_buffer = payload_buffer_pda(
+        &env.writer.pubkey(),
+        &env.delegated.pubkey().to_bytes(),
+    );
     let payload_buffer_account = env
         .banks
         .get_account(payload_buffer)
@@ -55,7 +57,7 @@ async fn test_write_buffer_unregistered_authority_one_chunk_finalizes() {
     assert_eq!(state.discriminator(), PayloadBuffer::DISCRIMINATOR);
     assert_eq!(*state.authority(), env.writer.pubkey());
     assert_eq!(*state.rent_payer(), env.payer.pubkey());
-    assert_eq!(*state.buffer_id(), env.delegated.pubkey());
+    assert_eq!(*state.buffer_id(), env.delegated.pubkey().to_bytes());
     assert_eq!(state.generation(), commit_seq as u64);
     assert_eq!(state.total_len(), data.len() as u32);
     assert!(state.finalized());
@@ -64,7 +66,7 @@ async fn test_write_buffer_unregistered_authority_one_chunk_finalizes() {
     assert_eq!(state.payload().capacity(), data.len());
     assert_eq!(state.payload().as_slice(), data.as_slice());
     assert_eq!(
-        &payload_buffer_account.data[PayloadBuffer::PAYLOAD_BYTES_OFFSET..],
+        &payload_buffer_account.data[PayloadBuffer::OFFSET_PAYLOAD_BYTES..],
         data.as_slice()
     );
 }
@@ -78,9 +80,9 @@ async fn test_write_buffer_empty_payload_finalizes() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: 0,
             offset: 0,
@@ -90,8 +92,10 @@ async fn test_write_buffer_empty_payload_finalizes() {
     .await
     .unwrap();
 
-    let payload_buffer =
-        payload_buffer_pda(&env.writer.pubkey(), &env.delegated.pubkey());
+    let payload_buffer = payload_buffer_pda(
+        &env.writer.pubkey(),
+        &env.delegated.pubkey().to_bytes(),
+    );
     let payload_buffer_account = env
         .banks
         .get_account(payload_buffer)
@@ -102,7 +106,7 @@ async fn test_write_buffer_empty_payload_finalizes() {
 
     assert_eq!(
         payload_buffer_account.data.len(),
-        PayloadBuffer::PAYLOAD_BYTES_OFFSET
+        PayloadBuffer::OFFSET_PAYLOAD_BYTES
     );
     assert_eq!(state.total_len(), 0);
     assert!(state.finalized());
@@ -116,17 +120,19 @@ async fn test_write_buffer_multiple_chunks_finalize() {
     let mut env = setup_write_buffer_env().await;
     let commit_seq = 8;
     let total_len = 5;
-    let payload_buffer =
-        payload_buffer_pda(&env.writer.pubkey(), &env.delegated.pubkey());
+    let payload_buffer = payload_buffer_pda(
+        &env.writer.pubkey(),
+        &env.delegated.pubkey().to_bytes(),
+    );
 
     {
         write_buffer(
             &mut env.banks,
             &env.payer,
             &env.writer,
-            env.delegated.pubkey(),
+            env.delegated.pubkey().to_bytes(),
             WriteBufferArgs {
-                buffer_id: env.delegated.pubkey(),
+                buffer_id: env.delegated.pubkey().to_bytes(),
                 generation: commit_seq as u64,
                 total_len,
                 offset: 0,
@@ -154,7 +160,7 @@ async fn test_write_buffer_multiple_chunks_finalize() {
         assert_eq!(payload.capacity(), total_len as usize);
         assert_eq!(payload.as_slice(), &[1, 2]);
 
-        let payload_start = PayloadBuffer::PAYLOAD_BYTES_OFFSET;
+        let payload_start = PayloadBuffer::OFFSET_PAYLOAD_BYTES;
         let written_end = payload_start + 2;
         let capacity_end = payload_start + total_len as usize;
         assert_eq!(
@@ -173,9 +179,9 @@ async fn test_write_buffer_multiple_chunks_finalize() {
             &mut env.banks,
             &env.payer,
             &env.writer,
-            env.delegated.pubkey(),
+            env.delegated.pubkey().to_bytes(),
             WriteBufferArgs {
-                buffer_id: env.delegated.pubkey(),
+                buffer_id: env.delegated.pubkey().to_bytes(),
                 generation: commit_seq as u64,
                 total_len,
                 offset: 2,
@@ -198,7 +204,7 @@ async fn test_write_buffer_multiple_chunks_finalize() {
         assert_eq!(payload.capacity(), total_len as usize);
         assert_eq!(payload.as_slice(), &[1, 2, 3, 4, 5]);
 
-        let payload_start = PayloadBuffer::PAYLOAD_BYTES_OFFSET;
+        let payload_start = PayloadBuffer::OFFSET_PAYLOAD_BYTES;
         let payload_end = payload_start + total_len as usize;
         assert_eq!(
             &payload_buffer_account.data[payload_start..payload_end],
@@ -213,12 +219,15 @@ async fn test_write_buffer_multiple_chunks_finalize() {
 async fn test_write_buffer_grows_payload_span_past_initial_capacity() {
     let mut env = setup_write_buffer_env().await;
     let commit_seq = 15;
-    let payload_buffer =
-        payload_buffer_pda(&env.writer.pubkey(), &env.delegated.pubkey());
+    let payload_buffer = payload_buffer_pda(
+        &env.writer.pubkey(),
+        &env.delegated.pubkey().to_bytes(),
+    );
     let initial_payload_capacity = PayloadBuffer::MAX_INITIAL_PAYLOAD_LEN;
     let total_len = initial_payload_capacity + 11;
     let final_data_len =
-        PayloadBuffer::data_len_from_payload_capacity(total_len).unwrap();
+        PayloadBuffer::account_data_len_for_payload_capacity(total_len)
+            .unwrap();
     let first_write_len = initial_payload_capacity - 3;
     let mut expected = Vec::with_capacity(total_len);
     let mut offset = 0;
@@ -236,9 +245,9 @@ async fn test_write_buffer_grows_payload_span_past_initial_capacity() {
             &mut env.banks,
             &env.payer,
             &env.writer,
-            env.delegated.pubkey(),
+            env.delegated.pubkey().to_bytes(),
             WriteBufferArgs {
-                buffer_id: env.delegated.pubkey(),
+                buffer_id: env.delegated.pubkey().to_bytes(),
                 generation: commit_seq as u64,
                 total_len: total_len as u32,
                 offset: offset as u32,
@@ -269,7 +278,7 @@ async fn test_write_buffer_grows_payload_span_past_initial_capacity() {
     assert_eq!(payload.capacity(), initial_payload_capacity);
     assert_eq!(payload.as_slice(), expected.as_slice());
 
-    let payload_start = PayloadBuffer::PAYLOAD_BYTES_OFFSET;
+    let payload_start = PayloadBuffer::OFFSET_PAYLOAD_BYTES;
     let written_end = payload_start + expected.len();
     let capacity_end = payload_start + initial_payload_capacity;
     assert_eq!(
@@ -286,9 +295,9 @@ async fn test_write_buffer_grows_payload_span_past_initial_capacity() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: total_len as u32,
             offset: first_write_len as u32,
@@ -311,7 +320,7 @@ async fn test_write_buffer_grows_payload_span_past_initial_capacity() {
     assert_eq!(payload.capacity(), total_len);
     assert_eq!(payload.as_slice(), expected.as_slice());
 
-    let payload_start = PayloadBuffer::PAYLOAD_BYTES_OFFSET;
+    let payload_start = PayloadBuffer::OFFSET_PAYLOAD_BYTES;
     let written_end = payload_start + expected.len();
     let capacity_end = payload_start + total_len;
     assert_eq!(
@@ -334,9 +343,9 @@ async fn test_write_buffer_duplicate_retry() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: 4,
             offset: 0,
@@ -350,9 +359,9 @@ async fn test_write_buffer_duplicate_retry() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: 4,
             offset: 0,
@@ -362,8 +371,10 @@ async fn test_write_buffer_duplicate_retry() {
     .await
     .unwrap();
 
-    let payload_buffer =
-        payload_buffer_pda(&env.writer.pubkey(), &env.delegated.pubkey());
+    let payload_buffer = payload_buffer_pda(
+        &env.writer.pubkey(),
+        &env.delegated.pubkey().to_bytes(),
+    );
     let payload_buffer_account = env
         .banks
         .get_account(payload_buffer)
@@ -376,7 +387,7 @@ async fn test_write_buffer_duplicate_retry() {
     assert_eq!(payload.capacity(), 4);
     assert_eq!(payload.as_slice(), &[1, 2]);
 
-    let payload_start = PayloadBuffer::PAYLOAD_BYTES_OFFSET;
+    let payload_start = PayloadBuffer::OFFSET_PAYLOAD_BYTES;
     let written_end = payload_start + 2;
     let capacity_end = payload_start + 4;
     assert_eq!(
@@ -392,7 +403,7 @@ async fn test_write_buffer_duplicate_retry() {
 #[tokio::test]
 async fn test_write_buffer_reuses_capacity_for_newer_generation() {
     let mut env = setup_write_buffer_env().await;
-    let buffer_id = env.delegated.pubkey();
+    let buffer_id = [0x2a; 32];
     let payload_buffer = payload_buffer_pda(&env.writer.pubkey(), &buffer_id);
 
     write_buffer(
@@ -476,9 +487,9 @@ async fn test_write_buffer_rejects_mismatched_duplicate_retry() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: 4,
             offset: 0,
@@ -492,9 +503,9 @@ async fn test_write_buffer_rejects_mismatched_duplicate_retry() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: 4,
             offset: 0,
@@ -514,9 +525,9 @@ async fn test_write_buffer_rejects_wrong_offset() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: 11,
             total_len: 4,
             offset: 1,
@@ -536,9 +547,9 @@ async fn test_write_buffer_rejects_oversized_total_len() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: 12,
             total_len: PayloadBuffer::MAX_TOTAL_PAYLOAD_LEN + 1,
             offset: 0,
@@ -560,9 +571,9 @@ async fn test_write_buffer_rejects_post_finalize_mutation() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: data.len() as u32,
             offset: 0,
@@ -576,9 +587,9 @@ async fn test_write_buffer_rejects_post_finalize_mutation() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: data.len() as u32,
             offset: 0,
@@ -592,9 +603,9 @@ async fn test_write_buffer_rejects_post_finalize_mutation() {
         &mut env.banks,
         &env.payer,
         &env.writer,
-        env.delegated.pubkey(),
+        env.delegated.pubkey().to_bytes(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: 3,
             offset: 3,
@@ -617,7 +628,7 @@ async fn test_write_buffer_rejects_wrong_authority_for_buffer() {
         env.payer.pubkey(),
         env.writer.pubkey(),
         WriteBufferArgs {
-            buffer_id: env.delegated.pubkey(),
+            buffer_id: env.delegated.pubkey().to_bytes(),
             generation: commit_seq as u64,
             total_len: 2,
             offset: 0,
@@ -711,10 +722,10 @@ async fn write_buffer(
     banks: &mut BanksClient,
     payer: &Keypair,
     authority: &Keypair,
-    account: Pubkey,
+    buffer_id: [u8; 32],
     args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    debug_assert_eq!(args.buffer_id, account);
+    debug_assert_eq!(args.buffer_id, buffer_id);
     let ix = write_buffer_instruction(payer.pubkey(), authority.pubkey(), args);
     let blockhash = fresh_blockhash(banks).await;
     let tx = Transaction::new_signed_with_payer(

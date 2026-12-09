@@ -467,8 +467,8 @@ pub struct PayloadBuffer {
     /// Initial payer that receives the buffer's reclaimed rent.
     pub rent_payer: Pubkey,
 
-    /// Caller-controlled identity used in the PDA derivation.
-    pub buffer_id: Pubkey,
+    /// Opaque caller-controlled identity within the authority's namespace.
+    pub buffer_id: [u8; 32],
 
     /// Current caller-controlled generation.
     pub generation: u64,
@@ -667,10 +667,15 @@ writes only the fixed `PayloadBuffer` namespace:
 ["payload-buffer", authority, buffer_id]
 ```
 
-The header binds `authority`, `buffer_id`, and `generation`. `buffer_id` is
-caller controlled; for example, the validator can use the delegated account as
-the stable id and its commit sequence as the generation. The buffer is inert
-until a consuming instruction validates the authority role and exact generation:
+The header binds `authority`, `buffer_id`, and `generation`. `buffer_id` is an
+opaque caller-controlled identity within the authority's namespace. Different
+authorities can use the same id and still derive different buffer PDAs. A caller
+can use a delegated account's address bytes, combine a `"committor"` prefix with
+a committor-managed `u64` slot id and zero padding, or hash its own namespace
+and slot identity into 32 bytes. A stable id identifies reusable storage, while
+the generation identifies each logical payload written into it. The buffer is
+inert until a consuming instruction validates the authority role and exact
+generation:
 
 - `CommitStaged` accepts a finalized Direct buffer without locking it;
 - `ProposeCommitment` accepts a finalized operator buffer and locks its exact
@@ -712,7 +717,7 @@ are too slow.
 
 ```rust
 pub struct WriteBufferArgs<'a> {
-    pub buffer_id: Pubkey,
+    pub buffer_id: [u8; 32],
     pub generation: u64,
     pub total_len: u32,
     /// Must equal PayloadBuffer.payload.len(), unless retrying an exact old chunk.

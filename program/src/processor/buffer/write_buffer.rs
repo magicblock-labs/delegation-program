@@ -1,3 +1,4 @@
+use bytemuck::cast_ref;
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::PAYLOAD_BUFFER_SEED, PayloadBuffer, WriteBufferArgs,
@@ -66,6 +67,7 @@ pub fn process_write_buffer(
 
     let args = WriteBufferArgs::decode(data)?;
     let (offset, write_end) = validate_args(&args)?;
+
     let payload_buffer_seeds = [
         PAYLOAD_BUFFER_SEED,
         authority.address().as_ref(),
@@ -90,7 +92,7 @@ pub fn process_write_buffer(
             ProgramError::InvalidInstructionData
         );
 
-        let final_len = PayloadBuffer::data_len_from_payload_capacity(
+        let final_len = PayloadBuffer::account_data_len_for_payload_capacity(
             args.total_len() as usize,
         )?;
         let rent_exempt_lamports =
@@ -190,32 +192,33 @@ fn prepare_existing_generation(
     offset: usize,
 ) -> ProgramResult {
     let account_data = payload_buffer_account.try_borrow()?;
-    let state = PayloadBuffer::decode(account_data.as_ref())?;
+    let buffer = PayloadBuffer::decode(account_data.as_ref())?;
 
     require_eq!(
-        &state.discriminator(),
+        &buffer.discriminator(),
         &PayloadBuffer::DISCRIMINATOR,
         ProgramError::InvalidAccountData
     );
     require_eq_keys!(
-        state.authority(),
+        buffer.authority(),
         authority.address(),
         DlpError::InvalidAuthority
     );
     require_eq_keys!(
-        state.rent_payer(),
+        buffer.rent_payer(),
         payer.address(),
         DlpError::InvalidPayloadBufferRentPayer
     );
     require_eq_keys!(
-        state.buffer_id(),
-        args.buffer_id(),
+        cast_ref(buffer.buffer_id()),
+        cast_ref(args.buffer_id()),
         ProgramError::InvalidAccountData
     );
 
-    if args.generation() == state.generation() {
+    // detect ongoing write
+    if args.generation() == buffer.generation() {
         require_eq!(
-            state.total_len(),
+            buffer.total_len(),
             args.total_len(),
             ProgramError::InvalidInstructionData
         );
@@ -224,35 +227,35 @@ fn prepare_existing_generation(
 
     require_gt!(
         args.generation(),
-        state.generation(),
+        buffer.generation(),
         ProgramError::InvalidInstructionData
     );
     require_eq!(offset, 0, ProgramError::InvalidInstructionData);
     require_eq!(
-        state.locked_by().is_none(),
+        buffer.locked_by().is_none(),
         true,
         DlpError::PayloadBufferInUse
     );
 
-    let payload_capacity = state.payload().capacity();
+    let payload_capacity = buffer.payload().capacity();
     drop(account_data);
 
     if args.total_len() as usize > payload_capacity {
         top_up_pda_rent(
             payer,
             payload_buffer_account,
-            PayloadBuffer::data_len_from_payload_capacity(
-                args.total_len() as usize
+            PayloadBuffer::account_data_len_for_payload_capacity(
+                args.total_len() as usize,
             )?,
         )?;
     }
 
-    let mut state = PayloadBuffer::decode_mut(payload_buffer_account)?;
-    state.generation_mut().set(args.generation());
-    *state.data_hash_mut() = [0; 32];
-    state.total_len_mut().set(args.total_len());
-    state.finalized_mut().set(false);
-    state.payload_mut().clear()
+    let mut buffer = PayloadBuffer::decode_mut(payload_buffer_account)?;
+    buffer.generation_mut().set(args.generation());
+    *buffer.data_hash_mut() = [0; 32];
+    buffer.total_len_mut().set(args.total_len());
+    buffer.finalized_mut().set(false);
+    buffer.payload_mut().clear()
 }
 
 fn write_chunk(
@@ -261,44 +264,51 @@ fn write_chunk(
     offset: usize,
     write_end: usize,
 ) -> ProgramResult {
-    let state_fields = validate_payload_buffer(payload_buffer_account, args)?;
+    let buffer_fields = validate_payload_buffer(payload_buffer_account, args)?;
 
-    // Exact overlap is an idempotent retry after the prior write landed.
-    if offset < state_fields.payload_len {
-        return validate_duplicate_chunk(
+    // Accept an already-written matching chunk so transaction retries are idempotent.
+    if offset < buffer_fields.payload_len {
+        return validate_idempotent_retry(
             payload_buffer_account,
             args.chunk(),
             offset,
             write_end,
-            state_fields.payload_len,
+            buffer_fields.payload_len,
         );
     }
 
     require_eq!(
-        state_fields.finalized,
+        buffer_fields.finalized,
         false,
         ProgramError::InvalidInstructionData
     );
     require_eq!(
         offset,
-        state_fields.payload_len,
+        buffer_fields.payload_len,
         ProgramError::InvalidInstructionData
     );
 
-    let resize_step = if state_fields.payload_capacity == 0 {
+    let resize_step = if buffer_fields.payload_capacity == 0 {
         PayloadBuffer::MAX_INITIAL_PAYLOAD_LEN
     } else {
         PayloadBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE
     };
+
+    // Append the chunk through MaxLenStorage. ExtendableVec grows the backing
+    // account as needed, while MaxLenStorage limits each growth to `resize_step`
+    // and clamps the final growth to the exact account length required for
+    // `total_len`.
     PayloadBuffer::decode_mut(&MaxLenStorage::new(
         payload_buffer_account,
-        PayloadBuffer::data_len_from_payload_capacity(state_fields.total_len)?,
+        PayloadBuffer::account_data_len_for_payload_capacity(
+            buffer_fields.total_len,
+        )?,
         resize_step,
     ))?
     .payload_mut()
     .extend_from_slice(args.chunk())?;
 
-    let data_hash = if write_end == state_fields.total_len {
+    let data_hash = if write_end == buffer_fields.total_len {
         let account_data = payload_buffer_account.try_borrow()?;
         let state = PayloadBuffer::decode(account_data.as_ref())?;
         let payload = state.payload();
@@ -333,45 +343,45 @@ fn validate_payload_buffer(
     args: &dpi::WriteBufferArgsView<'_>,
 ) -> Result<PayloadBufferFields, ProgramError> {
     let account_data = payload_buffer_account.try_borrow()?;
-    let state = PayloadBuffer::decode(account_data.as_ref())?;
+    let buffer = PayloadBuffer::decode(account_data.as_ref())?;
 
     require_eq!(
-        state.generation(),
+        buffer.generation(),
         args.generation(),
         ProgramError::InvalidInstructionData
     );
     require_eq!(
-        state.total_len(),
+        buffer.total_len(),
         args.total_len(),
         ProgramError::InvalidInstructionData
     );
     require_eq!(
-        &state.payload_alignment_padding(),
+        &buffer.payload_alignment_padding(),
         &[0],
         ProgramError::InvalidAccountData
     );
     require_le!(
-        state.payload().len(),
-        state.total_len() as usize,
+        buffer.payload().len(),
+        buffer.total_len() as usize,
         ProgramError::InvalidAccountData
     );
     require_eq!(
         account_data.len(),
-        PayloadBuffer::data_len_from_payload_capacity(
-            state.payload().capacity()
+        PayloadBuffer::account_data_len_for_payload_capacity(
+            buffer.payload().capacity()
         )?,
         ProgramError::InvalidAccountData
     );
 
     Ok(PayloadBufferFields {
-        total_len: state.total_len() as usize,
-        payload_len: state.payload().len(),
-        payload_capacity: state.payload().capacity(),
-        finalized: state.finalized(),
+        total_len: buffer.total_len() as usize,
+        payload_len: buffer.payload().len(),
+        payload_capacity: buffer.payload().capacity(),
+        finalized: buffer.finalized(),
     })
 }
 
-fn validate_duplicate_chunk(
+fn validate_idempotent_retry(
     payload_buffer_account: &AccountView,
     chunk: &[u8],
     offset: usize,
@@ -381,9 +391,11 @@ fn validate_duplicate_chunk(
     require_le!(write_end, payload_len, ProgramError::InvalidInstructionData);
 
     let account_data = payload_buffer_account.try_borrow()?;
-    let state = PayloadBuffer::decode(account_data.as_ref())?;
+    let buffer = PayloadBuffer::decode(account_data.as_ref())?;
+
+    // Matching the stored bytes proves that repeating this write has no effect.
     require_eq!(
-        &state.payload().as_slice()[offset..write_end],
+        &buffer.payload().as_slice()[offset..write_end],
         chunk,
         ProgramError::InvalidInstructionData
     );

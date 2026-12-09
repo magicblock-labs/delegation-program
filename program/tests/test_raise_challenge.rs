@@ -343,7 +343,7 @@ async fn setup_raise_challenge_env() -> RaiseChallengeEnv {
         &operator,
         delegated_account,
         WriteBufferArgs {
-            buffer_id: delegated_account,
+            buffer_id: delegated_account.to_bytes(),
             generation: commit_seq as u64,
             total_len: final_state_data.len() as u32,
             offset: 0,
@@ -373,7 +373,10 @@ async fn propose(env: &mut RaiseChallengeEnv) -> Result<(), BanksClientError> {
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         ProposeCommitmentArgs {
             commit_seq: env.commit_seq,
             payload_generation: env.commit_seq as u64,
@@ -420,7 +423,10 @@ async fn finalize(env: &mut RaiseChallengeEnv) -> Result<(), BanksClientError> {
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
     );
 
     process_ix(&mut env.context, ix, &[&env.operator]).await
@@ -477,7 +483,7 @@ async fn write_state(
     account: Pubkey,
     args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    debug_assert_eq!(args.buffer_id, account);
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
     let ix = write_buffer(context.payer.pubkey(), operator.pubkey(), args);
 
     process_ix(context, ix, &[operator]).await

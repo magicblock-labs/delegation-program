@@ -290,7 +290,7 @@ async fn test_undelegate_uses_finalized_payload_buffer_for_large_account() {
     upload_payload_buffer(&context, 2, &account_data).await;
     let payload_buffer = payload_buffer_pda(
         &context.current_validator.pubkey(),
-        &context.delegated_account,
+        &context.delegated_account.to_bytes(),
     );
     let buffer_rent_payer_lamports = context
         .banks
@@ -368,7 +368,7 @@ async fn upload_payload_buffer(
             context.buffer_rent_payer.pubkey(),
             context.current_validator.pubkey(),
             WriteBufferArgs {
-                buffer_id: context.delegated_account,
+                buffer_id: context.delegated_account.to_bytes(),
                 generation: commit_seq as u64,
                 total_len: payload.len() as u32,
                 offset: (index * 512) as u32,
@@ -426,7 +426,7 @@ async fn submit_undelegate_with_payload_buffer(
 ) -> Result<(), BanksClientError> {
     let payload_buffer = payload_buffer_pda(
         &context.current_validator.pubkey(),
-        &context.delegated_account,
+        &context.delegated_account.to_bytes(),
     );
     let instruction = undelegate(
         context.current_validator.pubkey(),

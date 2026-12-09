@@ -9,7 +9,7 @@ use crate::{pda::payload_buffer_pda_with_bump, CloseBufferArgs};
 /// Builds an instruction that closes one PayloadBuffer.
 pub fn close_buffer(
     authority: Pubkey,
-    buffer_id: Pubkey,
+    buffer_id: [u8; 32],
     rent_payer: Pubkey,
 ) -> Result<Instruction, DataLayoutError> {
     let (payload_buffer, payload_buffer_bump) =

@@ -128,7 +128,7 @@ fn payload_buffer_payload(
     expected_generation: u64,
 ) -> Result<&[u8], ProgramError> {
     require!(
-        data.len() >= PayloadBuffer::PAYLOAD_BYTES_OFFSET,
+        data.len() >= PayloadBuffer::OFFSET_PAYLOAD_BYTES,
         ProgramError::InvalidAccountData
     );
 
@@ -154,13 +154,13 @@ fn payload_buffer_payload(
             .cast::<u32>()
             .read_unaligned() as usize
     };
-    let payload_end = PayloadBuffer::PAYLOAD_BYTES_OFFSET
+    let payload_end = PayloadBuffer::OFFSET_PAYLOAD_BYTES
         .checked_add(payload_len)
         .ok_or(ProgramError::InvalidAccountData)?;
     require!(payload_end <= data.len(), ProgramError::InvalidAccountData);
 
     // SAFETY: The bounds check above covers the active payload range.
     Ok(unsafe {
-        data.get_unchecked(PayloadBuffer::PAYLOAD_BYTES_OFFSET..payload_end)
+        data.get_unchecked(PayloadBuffer::OFFSET_PAYLOAD_BYTES..payload_end)
     })
 }

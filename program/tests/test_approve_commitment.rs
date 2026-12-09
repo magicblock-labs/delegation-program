@@ -357,7 +357,7 @@ async fn setup_approve_commitment_env(
         &operator,
         delegated_account,
         WriteBufferArgs {
-            buffer_id: delegated_account,
+            buffer_id: delegated_account.to_bytes(),
             generation: propose_commitment_args().payload_generation,
             total_len: state_data().len() as u32,
             offset: 0,
@@ -481,7 +481,7 @@ async fn write_state(
         .get_new_latest_blockhash(&latest_blockhash)
         .await
         .unwrap();
-    debug_assert_eq!(args.buffer_id, account);
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
     let ix = write_buffer(payer.pubkey(), operator.pubkey(), args);
     let tx = Transaction::new_signed_with_payer(
         &[ix],
@@ -514,7 +514,7 @@ async fn propose(
         operator.pubkey(),
         delegation_cluster,
         delegated_account,
-        payload_buffer_pda(&operator.pubkey(), &delegated_account),
+        payload_buffer_pda(&operator.pubkey(), &delegated_account.to_bytes()),
         args,
     );
     let tx = Transaction::new_signed_with_payer(

@@ -1,3 +1,4 @@
+use bytemuck::cast_ref;
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::PAYLOAD_BUFFER_SEED, CloseBufferArgs, PayloadBuffer,
@@ -72,8 +73,8 @@ pub fn process_close_buffer(
         DlpError::InvalidAuthority
     );
     require_eq_keys!(
-        state.buffer_id(),
-        args.buffer_id(),
+        cast_ref(state.buffer_id()),
+        cast_ref(args.buffer_id()),
         ProgramError::InvalidAccountData
     );
     require_eq_keys!(

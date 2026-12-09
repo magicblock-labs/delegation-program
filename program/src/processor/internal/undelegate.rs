@@ -74,7 +74,7 @@ pub(crate) fn return_account_to_owner(
         let source_range = &mut callback_data
             [RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len() + 1..];
         source_range[..4].copy_from_slice(
-            &(PayloadBuffer::PAYLOAD_BYTES_OFFSET as u32).to_le_bytes(),
+            &(PayloadBuffer::OFFSET_PAYLOAD_BYTES as u32).to_le_bytes(),
         );
         source_range[4..].copy_from_slice(
             &(delegated_account.data_len() as u32).to_le_bytes(),
@@ -164,11 +164,11 @@ pub(crate) fn return_account_to_owner(
     // reference overlaps these immutable comparisons.
     let restored = if let Some(payload_buffer) = payload_buffer {
         let data = unsafe { payload_buffer.borrow_unchecked() };
-        let payload_end = PayloadBuffer::PAYLOAD_BYTES_OFFSET
+        let payload_end = PayloadBuffer::OFFSET_PAYLOAD_BYTES
             .checked_add(delegated_account.data_len())
             .ok_or(dpi::error::DlpError::Overflow)?;
         let payload = data
-            .get(PayloadBuffer::PAYLOAD_BYTES_OFFSET..payload_end)
+            .get(PayloadBuffer::OFFSET_PAYLOAD_BYTES..payload_end)
             .ok_or(ProgramError::InvalidAccountData)?;
         (unsafe { delegated_account.borrow_unchecked() }) == payload
     } else {

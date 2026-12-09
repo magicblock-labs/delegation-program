@@ -171,7 +171,10 @@ async fn test_propose_commitment_fails_without_validator_signature() {
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         args,
     );
     ix.accounts[0].is_signer = false;
@@ -283,7 +286,7 @@ async fn test_propose_commitment_rejects_out_of_order_commit_seq() {
         &env.operator,
         env.delegated_account,
         WriteBufferArgs {
-            buffer_id: env.delegated_account,
+            buffer_id: env.delegated_account.to_bytes(),
             generation: args.payload_generation,
             total_len: state_data().len() as u32,
             offset: 0,
@@ -447,7 +450,7 @@ async fn setup_propose_commitment_env(
         &operator,
         delegated_account,
         WriteBufferArgs {
-            buffer_id: delegated_account,
+            buffer_id: delegated_account.to_bytes(),
             generation: propose_commitment_args().payload_generation,
             total_len: state_data().len() as u32,
             offset: 0,
@@ -573,7 +576,7 @@ async fn write_state(
         .get_new_latest_blockhash(&latest_blockhash)
         .await
         .unwrap();
-    debug_assert_eq!(args.buffer_id, account);
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
     let ix = write_buffer(payer.pubkey(), operator.pubkey(), args);
     let tx = Transaction::new_signed_with_payer(
         &[ix],
@@ -609,7 +612,10 @@ async fn propose(
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         args,
     );
     let tx = Transaction::new_signed_with_payer(

@@ -1,7 +1,7 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError, pda::DELEGATION_STATE_SEED, DelegationCluster,
-    DelegationState, PayloadBuffer, ResizeDelegatedAccountArgs, SurplusVault,
+    DelegationState, ResizeDelegatedAccountArgs, SurplusVault,
     UndelegationRequester,
 };
 use pinocchio::{
@@ -10,6 +10,7 @@ use pinocchio::{
     sysvars::{rent::Rent, Sysvar},
     AccountView, ProgramResult,
 };
+use solana_system_interface::MAX_PERMITTED_DATA_LENGTH;
 use wheels::{
     layout::Decodable, require, require_ge, require_le, require_n_accounts,
     require_ne, require_owned_by, require_signer,
@@ -129,7 +130,7 @@ pub fn process_resize_delegated_account(
         };
     require_le!(
         target_data_len,
-        PayloadBuffer::MAX_ACCOUNT_DATA_LEN,
+        MAX_PERMITTED_DATA_LENGTH as usize,
         ProgramError::InvalidInstructionData
     );
     validate_commit_state(delegation_cluster, &state.as_view(), commit_seq)?;

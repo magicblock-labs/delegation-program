@@ -102,7 +102,10 @@ async fn test_challenger_reveal_matching_state_penalizes_and_reopens_commitment(
     assert_eq!(challenge.challenger_data_hash, reveal_args.data_hash);
     assert_eq!(
         challenge.challenger_payload_buffer,
-        payload_buffer_pda(&env.challenger.pubkey(), &env.delegated_account,)
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
+        )
     );
     assert_eq!(challenge.account_lamports, challenge_rent);
 
@@ -269,12 +272,20 @@ async fn test_challenger_reveal_fails_with_wrong_challenger_buffer() {
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
-        payload_buffer_pda(&env.challenger.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         reveal_args,
     );
-    ix.accounts[4].pubkey =
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account);
+    ix.accounts[4].pubkey = payload_buffer_pda(
+        &env.operator.pubkey(),
+        &env.delegated_account.to_bytes(),
+    );
 
     assert!(process_ix(&mut env.context, ix, &[&env.challenger])
         .await
@@ -293,7 +304,7 @@ async fn test_challenger_reveal_fails_with_unfinalized_challenger_buffer() {
         account_data_hash(&expected_data),
     );
     let commit_seq = env.commit_seq;
-    let buffer_id = env.delegated_account;
+    let buffer_id = env.delegated_account.to_bytes();
     write_challenger_payload_buffer_args(
         &mut env,
         WriteBufferArgs {
@@ -337,8 +348,14 @@ async fn test_challenger_reveal_fails_with_wrong_fee_vault() {
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
-        payload_buffer_pda(&env.challenger.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         reveal_args,
     );
     ix.accounts[6].pubkey = env.challenger.pubkey();
@@ -463,7 +480,7 @@ async fn setup_challenger_reveal_env() -> ChallengerRevealEnv {
         &operator,
         delegated_account,
         WriteBufferArgs {
-            buffer_id: delegated_account,
+            buffer_id: delegated_account.to_bytes(),
             generation: commit_seq as u64,
             total_len: operator_state_data.len() as u32,
             offset: 0,
@@ -495,7 +512,10 @@ async fn propose(
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         ProposeCommitmentArgs {
             commit_seq: env.commit_seq,
             payload_generation: env.commit_seq as u64,
@@ -547,8 +567,14 @@ async fn reveal(
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
-        payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account),
-        payload_buffer_pda(&env.challenger.pubkey(), &env.delegated_account),
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         args,
     );
 
@@ -562,7 +588,7 @@ async fn write_challenger_payload_buffer(
     write_challenger_payload_buffer_args(
         env,
         WriteBufferArgs {
-            buffer_id: env.delegated_account,
+            buffer_id: env.delegated_account.to_bytes(),
             generation: env.commit_seq as u64,
             total_len: data.len() as u32,
             offset: 0,
@@ -636,7 +662,7 @@ async fn write_state(
     account: Pubkey,
     args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    debug_assert_eq!(args.buffer_id, account);
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
     let ix = write_buffer(context.payer.pubkey(), authority.pubkey(), args);
 
     process_ix(context, ix, &[authority]).await

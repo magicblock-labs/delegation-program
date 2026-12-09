@@ -39,7 +39,7 @@ async fn test_close_buffer_returns_rent_and_allows_retry() {
 
     let payload_buffer = payload_buffer_pda(
         &context.authority.pubkey(),
-        &context.delegated_account,
+        &context.delegated_account.to_bytes(),
     );
     let payload_buffer_account = context
         .banks
@@ -94,7 +94,7 @@ async fn test_close_buffer_closes_partial_upload() {
         .banks
         .get_account(payload_buffer_pda(
             &context.authority.pubkey(),
-            &context.delegated_account,
+            &context.delegated_account.to_bytes(),
         ))
         .await
         .unwrap()
@@ -134,7 +134,7 @@ async fn test_close_buffer_validates_authority_and_rent_recipient() {
 fn close_instruction(context: &CloseBufferTestContext) -> Instruction {
     close_buffer(
         context.authority.pubkey(),
-        context.delegated_account,
+        context.delegated_account.to_bytes(),
         context.buffer_payer.pubkey(),
     )
     .unwrap()
@@ -149,7 +149,7 @@ async fn write_buffer(
         context.buffer_payer.pubkey(),
         context.authority.pubkey(),
         WriteBufferArgs {
-            buffer_id: context.delegated_account,
+            buffer_id: context.delegated_account.to_bytes(),
             generation: context.generation,
             total_len: 2,
             offset: 0,

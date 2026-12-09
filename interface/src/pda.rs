@@ -96,13 +96,16 @@ pub fn verifier_bond_pda(
     .0
 }
 
-pub fn payload_buffer_pda(authority: &Address, buffer_id: &Address) -> Address {
+pub fn payload_buffer_pda(
+    authority: &Address,
+    buffer_id: &[u8; 32],
+) -> Address {
     payload_buffer_pda_with_bump(authority, buffer_id).0
 }
 
 pub fn payload_buffer_pda_with_bump(
     authority: &Address,
-    buffer_id: &Address,
+    buffer_id: &[u8; 32],
 ) -> (Address, u8) {
     Address::find_program_address(
         &[PAYLOAD_BUFFER_SEED, authority.as_ref(), buffer_id.as_ref()],

@@ -504,7 +504,7 @@ async fn setup_resolve_dispute_env() -> ResolveDisputeEnv {
         &operator,
         delegated_account,
         WriteBufferArgs {
-            buffer_id: delegated_account,
+            buffer_id: delegated_account.to_bytes(),
             generation: commit_seq as u64,
             total_len: operator_state_data.len() as u32,
             offset: 0,
@@ -651,7 +651,7 @@ async fn write_challenger_payload_buffer(
         &env.challenger,
         env.delegated_account,
         WriteBufferArgs {
-            buffer_id: env.delegated_account,
+            buffer_id: env.delegated_account.to_bytes(),
             generation: env.commit_seq as u64,
             total_len: data.len() as u32,
             offset: 0,
@@ -712,7 +712,7 @@ async fn write_state(
     account: Pubkey,
     args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    debug_assert_eq!(args.buffer_id, account);
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
     let ix = write_buffer(context.payer.pubkey(), authority.pubkey(), args);
 
     process_ix(context, ix, &[authority]).await
@@ -893,11 +893,17 @@ fn challenge_address(env: &ResolveDisputeEnv) -> Pubkey {
 }
 
 fn operator_payload_buffer(env: &ResolveDisputeEnv) -> Pubkey {
-    payload_buffer_pda(&env.operator.pubkey(), &env.delegated_account)
+    payload_buffer_pda(
+        &env.operator.pubkey(),
+        &env.delegated_account.to_bytes(),
+    )
 }
 
 fn challenger_payload_buffer(env: &ResolveDisputeEnv) -> Pubkey {
-    payload_buffer_pda(&env.challenger.pubkey(), &env.delegated_account)
+    payload_buffer_pda(
+        &env.challenger.pubkey(),
+        &env.delegated_account.to_bytes(),
+    )
 }
 
 fn account_data_hash(data: &[u8]) -> [u8; 32] {

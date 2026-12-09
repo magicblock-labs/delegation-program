@@ -88,7 +88,7 @@ async fn test_commit_staged_applies_large_chunked_payload() {
         .banks
         .get_account(payload_buffer_pda(
             &context.current_validator.pubkey(),
-            &context.delegated_account,
+            &context.delegated_account.to_bytes(),
         ))
         .await
         .unwrap()
@@ -112,7 +112,7 @@ async fn test_commit_staged_applies_large_chunked_payload() {
         &context,
         vec![close_buffer(
             context.current_validator.pubkey(),
-            context.delegated_account,
+            context.delegated_account.to_bytes(),
             context.payer.pubkey(),
         )
         .unwrap()],
@@ -123,7 +123,7 @@ async fn test_commit_staged_applies_large_chunked_payload() {
         .banks
         .get_account(payload_buffer_pda(
             &context.current_validator.pubkey(),
-            &context.delegated_account,
+            &context.delegated_account.to_bytes(),
         ))
         .await
         .unwrap()
@@ -559,7 +559,7 @@ async fn test_commit_staged_rejects_incomplete_upload() {
         context.payer.pubkey(),
         context.current_validator.pubkey(),
         WriteBufferArgs {
-            buffer_id: context.delegated_account,
+            buffer_id: context.delegated_account.to_bytes(),
             generation: 1,
             total_len: payload.len() as u32,
             offset: 0,
@@ -606,7 +606,7 @@ fn finalize_instruction(
         context.delegated_account,
         payload_buffer_pda(
             &context.current_validator.pubkey(),
-            &context.delegated_account,
+            &context.delegated_account.to_bytes(),
         ),
         CommitStagedArgs {
             commit_seq,
@@ -630,7 +630,7 @@ async fn upload_payload(
             context.payer.pubkey(),
             context.current_validator.pubkey(),
             WriteBufferArgs {
-                buffer_id: context.delegated_account,
+                buffer_id: context.delegated_account.to_bytes(),
                 generation: commit_seq as u64,
                 total_len: payload.len() as u32,
                 offset: offset as u32,
