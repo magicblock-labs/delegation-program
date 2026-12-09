@@ -12,7 +12,7 @@ pub use delegation::*;
 pub use direct::*;
 use dpi::Instruction;
 pub use fraud_proofs::*;
-use pinocchio::{error::ProgramError, AccountView, ProgramResult};
+use pinocchio::{AccountView, ProgramResult};
 
 #[inline(never)]
 pub fn process_instruction(
@@ -61,8 +61,11 @@ pub fn process_instruction(
         Instruction::Undelegate => process_undelegate(accounts, data),
         Instruction::CloseBuffer => process_close_buffer(accounts, data),
         Instruction::DelegateStaged => process_delegate_staged(accounts, data),
-        Instruction::CommitManyInline | Instruction::CommitManyStaged => {
-            Err(ProgramError::InvalidInstructionData)
+        Instruction::CommitManyInline => {
+            process_commit_many_inline(accounts, data)
+        }
+        Instruction::CommitManyStaged => {
+            process_commit_many_staged(accounts, data)
         }
     }
 }
