@@ -4,6 +4,9 @@ default-members = ["program"]
 exclude = ["integration-tests/anchor"]
 resolver = "2"
 
+[patch.crates-io]
+wheels = { git = "https://github.com/magicblock-labs/magicblock-wheels", branch = "feat/fixed-layout-vector-header-widths" }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

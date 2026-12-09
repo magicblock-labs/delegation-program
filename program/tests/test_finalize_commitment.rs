@@ -3,7 +3,7 @@ use dpi::{
     instruction::{
         approve_commitment, finalize_commitment, propose_commitment,
         register_operator, register_verifier, update_verifier_registry,
-        write_state_buffer,
+        write_buffer,
     },
     legacy::{
         pda::{
@@ -12,10 +12,10 @@ use dpi::{
         },
         state::{DelegationMetadata, DelegationRecord, UndelegationRequester},
     },
-    pda::pending_commitment_pda,
+    pda::{payload_buffer_pda, pending_commitment_pda},
     PendingCommitment, ProposeCommitmentArgs, RegisterOperatorArgs,
     RegisterVerifierArgs, UpdateVerifierRegistryArgs, VerifierRegistryAction,
-    WriteStateBufferArgs, PENDING_COMMITMENT_STATUS_FINALIZED,
+    WriteBufferArgs, PENDING_COMMITMENT_STATUS_FINALIZED,
 };
 use solana_program::native_token::LAMPORTS_PER_SOL;
 use solana_program_test::{
@@ -136,6 +136,10 @@ async fn test_finalize_commitment_fails_with_wrong_operator() {
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
     );
 
     assert!(process_ix(&mut env.context, ix, &[&wrong_operator])
@@ -354,8 +358,9 @@ async fn setup_finalize_commitment_env(
         &mut context,
         &operator,
         delegated_account,
-        WriteStateBufferArgs {
-            commit_seq,
+        WriteBufferArgs {
+            buffer_id: delegated_account.to_bytes(),
+            generation: commit_seq as u64,
             total_len: final_state_data.len() as u32,
             offset: 0,
             chunk: final_state_data.clone(),
@@ -385,8 +390,13 @@ async fn propose(
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         ProposeCommitmentArgs {
             commit_seq: env.commit_seq,
+            payload_generation: env.commit_seq as u64,
             lamports: env.committed_lamports,
             owner: env.committed_owner,
             allow_undelegation: env.allow_undelegation,
@@ -419,6 +429,10 @@ async fn finalize(
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
     );
 
     process_ix(&mut env.context, ix, &[&env.operator]).await
@@ -473,14 +487,10 @@ async fn write_state(
     context: &mut ProgramTestContext,
     operator: &Keypair,
     account: Pubkey,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    let ix = write_state_buffer(
-        context.payer.pubkey(),
-        operator.pubkey(),
-        account,
-        args,
-    );
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
+    let ix = write_buffer(context.payer.pubkey(), operator.pubkey(), args);
 
     process_ix(context, ix, &[operator]).await
 }

@@ -1,6 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    consts::RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR, StateBuffer,
+    consts::RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR, PayloadBuffer,
     DELEGATION_STATE_SEED,
 };
 use pinocchio::{
@@ -18,7 +18,7 @@ pub(crate) fn return_account_to_owner(
     delegated_account: &AccountView,
     owner_program: &AccountView,
     delegation_state: &AccountView,
-    state_buffer: Option<&AccountView>,
+    payload_buffer: Option<&AccountView>,
     surplus_vault: &AccountView,
     delegation_state_bump: u8,
 ) -> ProgramResult {
@@ -42,7 +42,7 @@ pub(crate) fn return_account_to_owner(
     #[cfg(feature = "log-cost")]
     let mut benchmark = cu::BenchmarkComputeUnit::start("buffer_and_assign");
 
-    if state_buffer.is_none() {
+    if payload_buffer.is_none() {
         // DelegationState is no longer needed after validation, so reuse its
         // PDA as the temporary copy for ordinary-size accounts.
         delegation_state.resize(delegated_account.data_len())?;
@@ -55,7 +55,7 @@ pub(crate) fn return_account_to_owner(
         }
     }
     // SAFETY: No delegated-account data reference remains alive. The caller
-    // authenticated the optional StateBuffer and verified its full payload.
+    // authenticated the optional PayloadBuffer and verified its full payload.
     unsafe {
         delegated_account.borrow_unchecked_mut().fill(0);
         delegated_account.assign(owner_program.address());
@@ -65,16 +65,20 @@ pub(crate) fn return_account_to_owner(
     benchmark.restart("invoke_signed");
 
     let mut callback_data =
-        [0; RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len() + 1 + 4];
+        [0; RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len() + 1 + 8];
     callback_data[..RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len()]
         .copy_from_slice(&RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR);
     callback_data[RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len()] =
         delegation_state_bump;
-    if let Some(state_buffer) = state_buffer {
-        callback_data[RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len() + 1..]
-            .copy_from_slice(
-                &(StateBuffer::PAYLOAD_BYTES_OFFSET as u32).to_le_bytes(),
-            );
+    if let Some(payload_buffer) = payload_buffer {
+        let source_range = &mut callback_data
+            [RETURN_DELEGATED_ACCOUNT_DISCRIMINATOR.len() + 1..];
+        source_range[..4].copy_from_slice(
+            &(PayloadBuffer::OFFSET_PAYLOAD_BYTES as u32).to_le_bytes(),
+        );
+        source_range[4..].copy_from_slice(
+            &(delegated_account.data_len() as u32).to_le_bytes(),
+        );
         invoke_signed(
             &InstructionView {
                 program_id: owner_program.address(),
@@ -91,7 +95,7 @@ pub(crate) fn return_account_to_owner(
                         true,
                     ),
                     InstructionAccount::new(
-                        state_buffer.address(),
+                        payload_buffer.address(),
                         false,
                         false,
                     ),
@@ -105,7 +109,7 @@ pub(crate) fn return_account_to_owner(
             &[
                 delegated_account,
                 delegation_state,
-                state_buffer,
+                payload_buffer,
                 surplus_vault,
             ],
             &signers,
@@ -158,10 +162,15 @@ pub(crate) fn return_account_to_owner(
     }
     // SAFETY: The caller authenticated each source account, and no mutable
     // reference overlaps these immutable comparisons.
-    let restored = if let Some(state_buffer) = state_buffer {
-        let data = unsafe { state_buffer.borrow_unchecked() };
-        (unsafe { delegated_account.borrow_unchecked() })
-            == &data[StateBuffer::PAYLOAD_BYTES_OFFSET..]
+    let restored = if let Some(payload_buffer) = payload_buffer {
+        let data = unsafe { payload_buffer.borrow_unchecked() };
+        let payload_end = PayloadBuffer::OFFSET_PAYLOAD_BYTES
+            .checked_add(delegated_account.data_len())
+            .ok_or(dpi::error::DlpError::Overflow)?;
+        let payload = data
+            .get(PayloadBuffer::OFFSET_PAYLOAD_BYTES..payload_end)
+            .ok_or(ProgramError::InvalidAccountData)?;
+        (unsafe { delegated_account.borrow_unchecked() }) == payload
     } else {
         unsafe {
             delegated_account.borrow_unchecked()

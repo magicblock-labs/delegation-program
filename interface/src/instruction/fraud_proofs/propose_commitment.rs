@@ -8,8 +8,7 @@ use wheels::layout::Encodable;
 use crate::{
     pda::{
         legacy_delegation_metadata_pda, legacy_delegation_record_pda,
-        operator_bond_pda, pending_commitment_pda, state_buffer_pda,
-        verifier_registry_pda,
+        operator_bond_pda, pending_commitment_pda, verifier_registry_pda,
     },
     ProposeCommitmentArgs,
 };
@@ -19,6 +18,7 @@ pub fn propose_commitment(
     current_validator: Pubkey,
     delegation_cluster: Pubkey,
     account: Pubkey,
+    payload_buffer: Pubkey,
     args: ProposeCommitmentArgs,
 ) -> Instruction {
     Instruction {
@@ -33,10 +33,7 @@ pub fn propose_commitment(
                 pending_commitment_pda(&account, args.commit_seq),
                 false,
             ),
-            AccountMeta::new_readonly(
-                state_buffer_pda(&account, args.commit_seq, &current_validator),
-                false,
-            ),
+            AccountMeta::new(payload_buffer, false),
             AccountMeta::new_readonly(account, false),
             AccountMeta::new_readonly(
                 legacy_delegation_record_pda(&account),

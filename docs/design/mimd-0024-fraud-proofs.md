@@ -18,7 +18,7 @@ Protocol rationale stays in the MIMD.
   - [Core Runtime Instructions](#core-runtime-instructions)
   - [Low-Priority Instructions](#low-priority-instructions)
   - [Obsolete Or Remove-Candidate Instructions](#obsolete-or-remove-candidate-instructions)
-  - [State Buffer Plan](#state-buffer-plan)
+  - [Payload Buffer Plan](#payload-buffer-plan)
   - [Key Instruction Data](#key-instruction-data)
   - [Important Instruction Rules](#important-instruction-rules)
   - [Failure Scenarios](#failure-scenarios)
@@ -34,12 +34,12 @@ Protocol rationale stays in the MIMD.
 ## Decisions To Review
 
 - Select verifiers with round-robin for DLP v2 bootstrap.
-- Operator writes and finalizes the state buffer before posting a commitment,
+- Operator writes and finalizes the payload buffer before posting a commitment,
   collapsing the MIMD's later operator-response phase for the v2 MVP.
 - Start the challenge window when the commitment is posted.
 - DLP v2 verifier approvals are normal Solana signer transactions.
 - `PendingCommitment` stores hashes/metadata; full data is opened via
-  `StateBuffer` for finalize or dispute resolution.
+  `PayloadBuffer` for finalize or dispute resolution.
 - A multisig resolves disputes. DLP only checks that the configured resolver
   signed `ResolveDispute`, then applies the chosen outcome.
 - DLP v2 supports one active challenge per pending commitment.
@@ -56,12 +56,12 @@ operator-side place.
 
 The MIMD describes an operator response after a challenge if the pending
 commitment does not already expose full state. For the v2 MVP, the operator must
-write and finalize the DLP-owned `StateBuffer` before `ProposeCommitment`; the
+write and finalize the DLP-owned `PayloadBuffer` before `ProposeCommitment`; the
 commitment stores hashes and the buffer stays available for finalization or
 dispute review. The operator/validator already has to upload these bytes for
 finalization, so this mostly changes ordering. It also simplifies the state
 machine and avoids a separate operator-response timeout path. This does not make
-`WriteStateBuffer` operator-only; the buffer remains authority-specific, and
+`WriteBuffer` operator-only; the buffer remains authority-specific, and
 each consumer validates whether that authority is valid for its flow.
 
 We should not apply the same collapse to challengers yet. `RaiseChallenge`
@@ -199,7 +199,7 @@ Seed strings are placeholders until frozen.
 | `VerifierBond` | `["verifier-bond", delegation_cluster, verifier]` | Verifier stake isolated to one cluster. |
 | `VerifierRegistry` | `["verifier-registry", delegation_cluster]` | Verifiers selectable for one challenge-enabled cluster. |
 | `PendingCommitment` | `["pending-commitment", account, commit_seq]` | Main commitment state machine. |
-| `StateBuffer` | `["state-buffer", account, commit_seq, authority]` | Chunked state payload opened by an operator or challenger. The payload may be full `Account::data` bytes or an encoded diff. |
+| `PayloadBuffer` | `["payload-buffer", authority, buffer_id]` | Reusable opaque payload storage. A generation identifies the current contents, while a protocol lock prevents reuse while a fraud-proof account still depends on them. |
 | `Challenge` | `["challenge", account, commit_seq, challenger]` | One challenge against one pending commitment. |
 | `PayoutTimelock` | `["payout-timelock", challenge]` | Delayed payout for correct challenger. |
 
@@ -370,7 +370,7 @@ pub enum PendingCommitmentStatus {
     Cancelled,
 }
 pub enum ResolvedStateSource {
-    /// Finalize using the operator state buffer used at ProposeCommitment.
+    /// Finalize using the operator payload buffer used at ProposeCommitment.
     OperatorCommitment,
     /// Finalize using challenger-opened state after resolution.
     ChallengerReveal,
@@ -454,41 +454,44 @@ pub struct SelectedVerifier {
 // Review: `challenge_window_id` should be kept only if window extensions or
 // retries need an explicit round id.
 
-/// PDA: `["state-buffer", account, commit_seq, authority]`
-/// Created by: first `WriteStateBuffer`.
-/// Frozen by: final `WriteStateBuffer` chunk.
-/// Closed by: `CloseStateBuffer` when no live commitment needs it.
+/// PDA: `["payload-buffer", authority, buffer_id]`
+/// Created by: first `WriteBuffer`.
+/// Reused by: `WriteBuffer` with a newer generation.
+/// Closed by: its authority through `CloseBuffer` while it is unlocked.
 ///
 /// Header and extendable bytes for an opened state payload.
-pub struct StateBuffer {
-    /// Signer allowed to write this buffer.
-    /// Operator authority is used for the commitment state.
-    /// Challenger authority is used for the challenged state.
+pub struct PayloadBuffer {
+    /// Signer allowed to write new generations and close this buffer.
     pub authority: Pubkey,
 
     /// Initial payer that receives the buffer's reclaimed rent.
     pub rent_payer: Pubkey,
 
-    /// Account whose state payload is being opened.
-    pub account_pubkey: Pubkey,
+    /// Opaque caller-controlled identity within the authority's namespace.
+    pub buffer_id: [u8; 32],
 
-    /// Commitment this buffer belongs to.
-    pub commit_seq: u32,
+    /// Current caller-controlled generation.
+    pub generation: u64,
+
+    /// PendingCommitment or Challenge that currently needs this generation.
+    /// Direct consumers leave this empty.
+    pub locked_by: Option<Pubkey>,
 
     /// Hash of the uploaded payload. Zero until finalized.
     pub data_hash: [u8; 32],
 
-    /// Expected total byte length.
+    /// Expected final byte length of this generation.
     pub total_len: u32,
 
     /// Set only after the full buffer is written and data_hash is computed.
     pub finalized: bool,
 
-    /// Active payload bytes written so far. `payload.len()` is the written
-    /// length; account-backed capacity may be larger while writing proceeds.
+    /// Active payload bytes. `payload.len()` is the written length;
+    /// account-backed capacity may be retained across generations.
     pub payload: Vec<u8>,
 }
-// The implementation caps both total account size and growth per write.
+// The implementation caps both total account size and growth per write. The
+// actual layout also stores the canonical bump and alignment padding.
 
 pub enum ChallengeStatus {
     /// Challenger has committed to a hash and must reveal the state.
@@ -536,8 +539,8 @@ pub struct Challenge {
     pub challenger_owner: Pubkey,
     /// Challenger-opened payload hash. Zero until reveal.
     pub challenger_data_hash: [u8; 32],
-    /// Challenger StateBuffer used for reveal. Default pubkey until reveal.
-    pub challenger_state_buffer: Pubkey,
+    /// Challenger PayloadBuffer used for reveal. Default pubkey until reveal.
+    pub challenger_payload_buffer: Pubkey,
     /// Stake locked by this challenge.
     pub challenger_stake_lamports: u64,
     /// Slot when challenge was raised.
@@ -599,14 +602,14 @@ Commitment, approval, challenge, resolution, and finalization instructions.
 
 | Instruction | Expected invoker | Description |
 | --- | --- | --- |
-| `WriteStateBuffer`<ul><li>ix-data: <code>commit_seq, total_len, offset, chunk</code></li><li>accounts: <strong>payer signer, authority signer, StateBuffer, delegated account, system program</strong></li></ul> | Authority for a known state-buffer flow | System-level instruction. Creates, grows, writes, and finalizes a DLP-owned `StateBuffer` PDA using the fixed `["state-buffer", account, commit_seq, authority]` seed pattern. The instruction remains cluster-neutral; consuming instructions validate the payload, authority, and cluster relationship. |
-| `CloseStateBuffer`<ul><li>ix-data: <code>commit_seq, state_buffer_bump, pending_commitment_bump</code></li><li>accounts: <strong>authority signer, StateBuffer, delegated account, stored rent payer, PendingCommitment</strong></li></ul> | Buffer authority | Closes a consumed or abandoned buffer and returns its rent to the payer recorded by the first write. Cleanup is idempotent and rejects buffers still needed by a live commitment. |
-| `ProposeCommitment`<ul><li>ix-data: <code>commit_seq, lamports, owner, da_pointer_hash, er_slot</code></li><li>accounts: <strong>current validator signer, OperatorBond, PendingCommitment, finalized operator StateBuffer, delegated account, DelegationRecord, DelegationMetadata, DelegationCluster, VerifierRegistry, system program</strong></li></ul> | Current validator | Requires `Challenge` mode, verifies the delegation's cluster and current validator, consumes only cluster-scoped bond and registry accounts, selects verifiers, and starts the challenge window. `DelegationRecord` and `DelegationMetadata` are temporary v1-layout dependencies until their v2 replacement exists. |
+| `WriteBuffer`<ul><li>ix-data: <code>buffer_id, generation, total_len, offset, chunk</code></li><li>accounts: <strong>payer signer, authority signer, PayloadBuffer, system program</strong></li></ul> | Buffer authority | Creates or reuses a DLP-owned `PayloadBuffer` PDA at `["payload-buffer", authority, buffer_id]`. The same generation can continue or retry an upload. A newer generation resets the active payload while retaining allocated capacity. Stale generations and attempts to start a new generation while locked are rejected. |
+| `CloseBuffer`<ul><li>ix-data: <code>buffer_id, payload_buffer_bump</code></li><li>accounts: <strong>authority signer, PayloadBuffer, stored rent payer</strong></li></ul> | Buffer authority | Closes an unlocked buffer and returns its rent to the payer recorded by the first write. Cleanup is idempotent. A buffer locked by a live fraud-proof account cannot be closed. |
+| `ProposeCommitment`<ul><li>ix-data: <code>commit_seq, payload_generation, lamports, owner, allow_undelegation, da_pointer_hash, er_slot</code></li><li>accounts: <strong>current validator signer, OperatorBond, PendingCommitment, finalized operator PayloadBuffer, delegated account, DelegationRecord, DelegationMetadata, DelegationCluster, VerifierRegistry, system program</strong></li></ul> | Current validator | Requires `Challenge` mode, verifies the delegation's cluster and current validator, locks the exact operator buffer generation to the new `PendingCommitment`, selects verifiers, and starts the challenge window. `DelegationRecord` and `DelegationMetadata` are temporary v1-layout dependencies until their v2 replacement exists. |
 | `ApproveCommitment`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>verifier signer, VerifierBond, PendingCommitment</strong></li></ul> | Selected verifier | Records approval from the selected verifier. v2 MVP requires exactly one selected verifier, so no verifier index is needed. Duplicate approvals do not increase the count. |
 | `RaiseChallenge`<ul><li>ix-data: <code>state_commitment_hash, challenge_hash, stake_lamports</code></li><li>accounts: <strong>challenger signer, Challenge, PendingCommitment, DelegationCluster, system program</strong></li></ul> | Challenger | Requires the cluster stored by the pending commitment, locks challenger stake, stores the salted `challenge_hash`, and blocks normal finalization until reveal, timeout, or resolution. It does not consume challenger state bytes. |
-| `ChallengerReveal`<ul><li>ix-data: <code>lamports, owner, data_hash, salt</code></li><li>accounts: <strong>challenger signer, Challenge, PendingCommitment, finalized operator StateBuffer, finalized challenger StateBuffer, DelegationCluster, protocol fee vault</strong></li></ul> | Challenger | Opens the challenged state and salt, validates both state buffers and the stored `challenge_hash`, penalizes invalid or matching reveals, or moves mismatches to resolver decision. |
-| `ResolveDispute`<ul><li>ix-data: <code>decision</code></li><li>accounts: <strong>resolver signer, Challenge, PendingCommitment, OperatorBond, challenger, DelegationCluster, protocol fee vault</strong></li></ul> | Resolver multisig | Requires the resolver and cluster stored by the pending commitment, then applies the decision immediately. Operator-correct sends challenger stake to the fee vault; challenger-correct refunds challenger stake and sends the operator's recorded stake to the fee vault. No payout timelock is created by the MVP. |
-| `FinalizeCommitment`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>selected state authority signer, PendingCommitment, delegated account, DelegationRecord, DelegationMetadata, selected StateBuffer, DelegationCluster, system program, optional Challenge</strong></li></ul> | Operator on the happy/operator-resolved path; challenger on the challenger-resolved path | Requires `Challenge` mode and the delegation-bound cluster, validates that the signer owns the selected state buffer, then applies the operator state on the happy path or the resolver-selected state after dispute resolution. |
+| `ChallengerReveal`<ul><li>ix-data: <code>payload_generation, lamports, owner, data_hash, salt</code></li><li>accounts: <strong>challenger signer, Challenge, PendingCommitment, finalized operator PayloadBuffer, finalized challenger PayloadBuffer, DelegationCluster, protocol fee vault</strong></li></ul> | Challenger | Opens the challenged state and salt and validates both payload generations. A mismatching valid reveal locks the challenger generation to the `Challenge`; invalid or matching reveals are penalized without locking it. |
+| `ResolveDispute`<ul><li>ix-data: <code>decision</code></li><li>accounts: <strong>resolver signer, Challenge, PendingCommitment, OperatorBond, challenger, DelegationCluster, protocol fee vault, rejected PayloadBuffer</strong></li></ul> | Resolver multisig | Requires the resolver and cluster stored by the pending commitment, applies the decision, and unlocks the rejected payload generation. Operator-correct sends challenger stake to the fee vault; challenger-correct refunds challenger stake and sends the operator's recorded stake to the fee vault. No payout timelock is created by the MVP. |
+| `FinalizeCommitment`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>selected state authority signer, PendingCommitment, delegated account, DelegationRecord, DelegationMetadata, selected PayloadBuffer, DelegationCluster, system program, optional Challenge</strong></li></ul> | Operator on the happy/operator-resolved path; challenger on the challenger-resolved path | Requires `Challenge` mode and the delegation-bound cluster, applies the selected state, and unlocks the selected payload generation after finalization. |
 
 ### Low-Priority Instructions
 
@@ -620,7 +623,7 @@ These instructions can be skipped while implementing the first usable v2 flow.
 | `ExtendChallengeWindow`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>cranker, PendingCommitment, DelegationCluster</strong></li></ul> | Cranker | Low priority. Extends an under-approved commitment according to the commitment's cluster policy, or expires it after the maximum extensions. Initial v2 can expire under-approved commitments instead. |
 | `MarkChallengerRevealTimeout`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>cranker, PendingCommitment, Challenge, fee vault</strong></li></ul> | Cranker | Deferred. Closes an unrevealed challenge after the reveal timeout, applies the configured challenger penalty, and unblocks or expires the pending commitment according to final policy. |
 | `ClaimPayout`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>beneficiary signer, PayoutTimelock</strong></li></ul> | Beneficiary | Low priority. Needed only if dispute payouts are delayed through `PayoutTimelock`; otherwise `ResolveDispute` can pay immediately. |
-| `CloseTerminalAccounts`<ul><li>ix-data: <code>close_kind</code></li><li>accounts: <strong>recipient, account to close, terminal parent account</strong></li></ul> | Cranker or recipient | Low priority. Closes the remaining terminal commitment and challenge accounts after their parent state can no longer change. `StateBuffer` cleanup uses `CloseStateBuffer`. |
+| `CloseTerminalAccounts`<ul><li>ix-data: <code>close_kind</code></li><li>accounts: <strong>recipient, account to close, terminal parent account</strong></li></ul> | Cranker or recipient | Low priority. Closes the remaining terminal commitment and challenge accounts after their parent state can no longer change. `PayloadBuffer` cleanup uses `CloseBuffer`. |
 
 ### Obsolete Or Remove-Candidate Instructions
 
@@ -628,92 +631,106 @@ These instructions are not part of the current v2 MVP flow.
 
 | Instruction | Expected invoker | Description |
 | --- | --- | --- |
-| `OperatorChallengeResponse`<ul><li>ix-data: <code>state</code></li><li>accounts: <strong>operator signer, PendingCommitment, Challenge, optional StateBuffer</strong></li></ul> | Operator | Remove candidate. Operator state is already opened by `WriteStateBuffer` before `ProposeCommitment`. |
+| `OperatorChallengeResponse`<ul><li>ix-data: <code>state</code></li><li>accounts: <strong>operator signer, PendingCommitment, Challenge, optional PayloadBuffer</strong></li></ul> | Operator | Remove candidate. Operator state is already opened by `WriteBuffer` before `ProposeCommitment`. |
 | `MarkOperatorTimeout`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>cranker, PendingCommitment, Challenge</strong></li></ul> | Cranker | Remove candidate. There is no post-challenge operator upload step in the simplified challenge flow. |
 
-### State Buffer Plan
+### Payload Buffer Plan
 
-`WriteStateBuffer` replaces the v1-style committor buffer for DLP v2 flows.
-DLP owns the buffer account because the buffer is part of the fraud-proof state
-machine, not only temporary transport.
+`WriteBuffer` replaces the v1-style committor buffer for DLP v2 flows. It is a
+generic transport instruction: it does not know whether the bytes contain one
+state, several states, or encoded diffs. Consumers define that meaning.
 
-The first write creates the `StateBuffer` PDA, records its rent payer, writes the
+The first write creates the `PayloadBuffer` PDA, records its rent payer, writes the
 fixed fields, and allocates up to the maximum account growth allowed in one
 instruction. Later writes grow the same PDA by at most that limit and append
 more bytes. Each new write must use `offset == payload.len()`; this keeps the MVP
 simple and avoids a separate chunks bitmap account. An exact old chunk may be
 repeated as an idempotent retry.
 
+The same PDA can be reused. The same generation continues or retries an upload.
+A newer generation resets the active payload but keeps the account's allocated
+capacity. An older generation is stale and cannot modify or consume the buffer.
+The rent payer is fixed for the account's entire lifetime.
+
 The account layout is:
 
 ```text
-StateBuffer fixed fields
+PayloadBuffer fixed fields
 extendable payload length and capacity metadata
 active payload bytes
 ```
 
-`WriteStateBuffer` is authority-specific, not operator-specific. It must only
-create and write accounts in the `StateBuffer` namespace, using the fixed seed
-pattern:
+`WriteBuffer` is authority-specific, not operator-specific. It creates and
+writes only the fixed `PayloadBuffer` namespace:
 
 ```text
-["state-buffer", account, commit_seq, authority]
+["payload-buffer", authority, buffer_id]
 ```
 
-The header must bind the same `authority`, `account_pubkey`, and `commit_seq`.
-The buffer is inert until a consuming instruction validates the authority role:
+The header binds `authority`, `buffer_id`, and `generation`. `buffer_id` is an
+opaque caller-controlled identity within the authority's namespace. Different
+authorities can use the same id and still derive different buffer PDAs. A caller
+can use a delegated account's address bytes, combine a `"committor"` prefix with
+a committor-managed `u64` slot id and zero padding, or hash its own namespace
+and slot identity into 32 bytes. A stable id identifies reusable storage, while
+the generation identifies each logical payload written into it. The buffer is
+inert until a consuming instruction validates the authority role and exact
+generation:
 
-- `ProposeCommitment` accepts a finalized buffer whose authority is the operator;
+- `CommitStaged` accepts a finalized Direct buffer without locking it;
+- `ProposeCommitment` accepts a finalized operator buffer and locks its exact
+  generation to the new `PendingCommitment`;
 - happy-path `FinalizeCommitment` uses the operator buffer recorded by the
-  commitment path;
-- `ChallengerReveal` accepts a challenger buffer only when large revealed data
-  needs buffered transport, and validates authority against the challenger.
+  commitment and unlocks it after finalization;
+- a mismatching `ChallengerReveal` locks the exact challenger generation to the
+  `Challenge`;
+- `ResolveDispute` unlocks the rejected generation, and finalization unlocks the
+  selected generation.
 
-If future protocol flows need multiple buffer purposes for the same
-`account + commit_seq + authority`, add an explicit `buffer_kind` or purpose seed
-and matching header field. Reusing the same address space for unrelated opened
-state can create collisions or confused-consumer bugs.
-
-When `payload.len() == total_len`, `WriteStateBuffer` hashes the payload and sets
+When `payload.len() == total_len`, `WriteBuffer` hashes the payload and sets
 `finalized = true`. After that, the buffer cannot accept new bytes; exact
 duplicate retries remain valid.
 
-`CloseStateBuffer` requires the buffer authority to sign and always returns rent
-to the payer recorded by the first write. It can close partial abandoned uploads,
-finalized abandoned uploads, and buffers consumed by Direct settlement. If the
-canonical `PendingCommitment` exists, cleanup is allowed only after that
-commitment is finalized, expired, or cancelled. Repeating cleanup after the
-buffer is already closed succeeds without moving lamports again.
+`CloseBuffer` requires the buffer authority to sign and always returns rent to
+the payer recorded by the first write. It can close partial uploads, finalized
+Direct buffers, and fraud-proof buffers after the protocol releases their lock.
+Repeating cleanup after the buffer is already closed succeeds without moving
+lamports again.
 
 Consuming instructions must check:
 
-- buffer PDA seeds match `account_pubkey`, `commit_seq`, and `authority`;
+- buffer PDA seeds match `buffer_id` and `authority`;
+- requested generation matches the current generation;
 - buffer is finalized;
-- buffer commitment matches the `PendingCommitment`;
+- a fraud-proof buffer is locked by the expected `PendingCommitment` or
+  `Challenge` while protocol state depends on it;
 - authority matches the operator for `ProposeCommitment` and happy-path
   `FinalizeCommitment`;
 - authority matches the challenger for the challenger buffer consumed by
   `ChallengerReveal`.
 
 Future optimization: allow out-of-order or parallel chunk writes by adding a
-small bitmap inside the `StateBuffer` account. Do this only if sequential writes
+small bitmap inside the `PayloadBuffer` account. Do this only if sequential writes
 are too slow.
 
 ### Key Instruction Data
 
 ```rust
-pub struct WriteStateBufferArgs<'a> {
-    pub commit_seq: u32,
+pub struct WriteBufferArgs<'a> {
+    pub buffer_id: [u8; 32],
+    pub generation: u64,
     pub total_len: u32,
-    /// Must equal StateBuffer.payload.len(), unless retrying an exact old chunk.
+    /// Must equal PayloadBuffer.payload.len(), unless retrying an exact old chunk.
     pub offset: u32,
     pub chunk: &'a [u8],
 }
 
 pub struct ProposeCommitmentArgs {
     pub commit_seq: u32,
+    pub payload_generation: u64,
     pub lamports: u64,
     pub owner: Pubkey,
+    pub allow_undelegation: bool,
     pub da_pointer_hash: [u8; 32],
     pub er_slot: Option<u64>,
 }
@@ -725,6 +742,7 @@ pub struct RaiseChallengeArgs {
 }
 
 pub struct ChallengerRevealArgs {
+    pub payload_generation: u64,
     pub lamports: u64,
     pub owner: Pubkey,
     pub data_hash: [u8; 32],
@@ -752,9 +770,9 @@ pub struct ResolveDisputeArgs {
   `ProposeCommitment` and `FinalizeCommitment` require
   `challenge_config == Some(...)`. Existing v1 delegations and their direct
   instructions retain their validator-key authorization model.
-- `WriteStateBuffer` must run before `ProposeCommitment` for the operator state.
+- `WriteBuffer` must run before `ProposeCommitment` for the operator state.
   `ProposeCommitment` rejects if the operator buffer is missing, unfinished, or
-  belongs to another account, commit sequence number, or current validator.
+  has the wrong authority or generation.
 - `ProposeCommitment` reads `data_hash` from the finalized operator buffer,
   verifies that the delegation, operator bond, and verifier registry belong to
   the same cluster, computes `account_state_hash` and
@@ -821,7 +839,7 @@ pub struct ResolveDisputeArgs {
 
 ### Happy Path
 
-1. The cluster's current validator writes and finalizes `StateBuffer`.
+1. The cluster's current validator writes and finalizes `PayloadBuffer`.
 2. The current validator posts a commitment using that buffer and the
    delegation-bound `DelegationCluster`.
 3. DLP selects verifiers with round-robin and starts the challenge window.
@@ -869,7 +887,7 @@ commitment expires.
 
 ## Validator Repo Responsibilities
 
-- Current validator: resolve its `DelegationCluster`, write DLP state buffers,
+- Current validator: resolve its `DelegationCluster`, write DLP payload buffers,
   compute hashes, and post commitments.
 - Rotation controller: invoke `RotateValidator` after the external handover
   process is ready. Temporary encryption keys and transaction forwarding are
@@ -877,7 +895,7 @@ commitment expires.
 - Verifier: watch selections, fetch DA, replay execution, approve or challenge.
 - Challenger: detect divergence, raise a challenge with a salted hash, then
   reveal the challenged state and salt. Large revealed data may use a challenger
-  state buffer.
+  payload buffer.
 - Resolver tooling: fetch DA, run deterministic replay, present opened states and
   replay result, prepare the multisig transaction.
 - Cranker: call extension/expiry, finalization, payout, and close instructions.
@@ -909,14 +927,15 @@ selectable verifier list used during verifier selection.
 **Why should `magicblock-committor-program` disappear after v2 migration?**
 
 The committor program only creates, fills, and closes generic buffer accounts.
-In DLP v2, opened state buffers are protocol state: they are tied to commitment
-id, account, authority, hashes, dispute status, and cleanup rules.
-DLP should own those checks directly instead of trusting a separate buffer
-program for part of the lifecycle.
+In DLP v2, payload buffers are reusable DLP-owned transport accounts. Direct
+settlement can consume them without locking, while fraud-proof instructions
+lock exact generations to protocol accounts until the state machine releases
+them. DLP should own those checks directly instead of trusting a separate
+buffer program for part of the lifecycle.
 
 `magicblock-committor-service` should stay. It can still split bytes into
 chunks, retry writes, prepare ALTs, and submit transactions. For v1 it can keep
-using `magicblock-committor-program`; for v2 it should call DLP's state-buffer
+using `magicblock-committor-program`; for v2 it should call DLP's payload-buffer
 instructions.
 
 ## Open Design Points

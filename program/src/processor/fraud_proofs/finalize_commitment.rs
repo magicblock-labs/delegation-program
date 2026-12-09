@@ -5,11 +5,11 @@ use dpi::{
         DelegationMetadataFast, DelegationRecord, UndelegationRequester,
     },
     pda::{
-        CHALLENGE_SEED, DELEGATION_CLUSTER_SEED, PENDING_COMMITMENT_SEED,
-        STATE_BUFFER_SEED,
+        CHALLENGE_SEED, DELEGATION_CLUSTER_SEED, PAYLOAD_BUFFER_SEED,
+        PENDING_COMMITMENT_SEED,
     },
-    Challenge, ChallengeView, DelegationCluster, PendingCommitment,
-    PendingCommitmentView, StateBuffer,
+    Challenge, ChallengeView, DelegationCluster, PayloadBuffer,
+    PendingCommitment, PendingCommitmentView,
     CHALLENGE_OUTCOME_CHALLENGER_CORRECT_OPERATOR_SLASHED,
     CHALLENGE_STATUS_TERMINAL, PENDING_COMMITMENT_STATUS_ACTIVE,
     PENDING_COMMITMENT_STATUS_FINALIZED,
@@ -51,7 +51,7 @@ use crate::{
 /// 2: `[writable]`         delegated account
 /// 3: `[writable]`         DelegationRecord PDA
 /// 4: `[writable]`         DelegationMetadata PDA
-/// 5: `[]`                 selected finalized StateBuffer PDA
+/// 5: `[writable]`         selected and locked PayloadBuffer PDA
 /// 6: `[]`                 DelegationCluster PDA
 /// 7: `[]`                 system program, required by system CPI
 /// 8: `[]`                 terminal Challenge PDA for challenger state, optional
@@ -67,7 +67,7 @@ pub fn process_finalize_commitment(
             delegated_account,
             delegation_record,
             delegation_metadata,
-            state_buffer,
+            payload_buffer,
             delegation_cluster,
             _system_program,
         ],
@@ -88,6 +88,7 @@ pub fn process_finalize_commitment(
 
     require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
     require_owned_pda(pending_commitment, &crate::ID, "pending commitment")?;
+    require_owned_pda(payload_buffer, &crate::ID, "payload buffer")?;
     if let Some(challenge) = challenge {
         require_owned_pda(challenge, &crate::ID, "challenge")?;
     }
@@ -124,7 +125,10 @@ pub fn process_finalize_commitment(
                     DlpError::InvalidAuthority
                 );
                 validate_happy_path(&pending)?;
-                SelectedState::from_pending(&pending)
+                SelectedState::from_pending(
+                    &pending,
+                    pending_commitment.address(),
+                )
             }
             (
                 PENDING_COMMITMENT_STATUS_RESOLVED_OPERATOR,
@@ -141,7 +145,10 @@ pub fn process_finalize_commitment(
                     state_authority.address(),
                     DlpError::InvalidAuthority
                 );
-                SelectedState::from_pending(&pending)
+                SelectedState::from_pending(
+                    &pending,
+                    pending_commitment.address(),
+                )
             }
             (
                 PENDING_COMMITMENT_STATUS_RESOLVED_CHALLENGER,
@@ -158,10 +165,13 @@ pub fn process_finalize_commitment(
                     challenge,
                     pending_commitment,
                     state_authority,
-                    state_buffer,
+                    payload_buffer,
                     &pending,
                 )?;
-                SelectedState::from_challenge(challenge_state)
+                SelectedState::from_challenge(
+                    challenge_state,
+                    challenge.address(),
+                )
             }
             _ => return Err(ProgramError::InvalidInstructionData),
         };
@@ -191,20 +201,6 @@ pub fn process_finalize_commitment(
         true,
     )?;
 
-    let commit_seq_bytes = pending.commit_seq().to_le_bytes();
-    require_initialized_pda(
-        state_buffer,
-        &[
-            STATE_BUFFER_SEED,
-            delegated_account.address().as_ref(),
-            &commit_seq_bytes,
-            state_authority.address().as_ref(),
-        ],
-        &crate::ID,
-        false,
-        "state buffer",
-    )?;
-
     let record_lamports = validate_delegation_record(
         delegation_record,
         delegation_cluster,
@@ -212,14 +208,20 @@ pub fn process_finalize_commitment(
     )?;
     validate_delegation_metadata(delegation_metadata, pending.commit_seq())?;
 
-    let state_buffer_data = state_buffer.try_borrow()?;
-    let raw_state = validate_state_buffer(
-        state_buffer_data.as_ref(),
+    let payload_buffer_data = payload_buffer.try_borrow()?;
+    let raw_state = validate_payload_buffer(
+        payload_buffer,
+        payload_buffer_data.as_ref(),
         state_authority,
-        delegated_account,
-        pending.commit_seq(),
+        selected_state.payload_generation,
         selected_state.data_hash,
+        selected_state.payload_lock,
     )?;
+    require_eq_keys!(
+        selected_state.payload_buffer,
+        payload_buffer.address(),
+        ProgramError::InvalidAccountData
+    );
 
     delegated_account.resize(raw_state.len())?;
     settle_lamports(
@@ -234,7 +236,7 @@ pub fn process_finalize_commitment(
         .try_borrow_mut()?
         .as_mut()
         .copy_from_slice(raw_state);
-    drop(state_buffer_data);
+    drop(payload_buffer_data);
 
     {
         let mut delegation_record_data = delegation_record.try_borrow_mut()?;
@@ -258,6 +260,9 @@ pub fn process_finalize_commitment(
 
     drop(delegation_cluster_data);
     drop(pending_data);
+    PayloadBuffer::decode_mut(payload_buffer)?
+        .locked_by_mut()
+        .set(None);
     *PendingCommitment::decode_mut(pending_commitment)?.status_mut() =
         PENDING_COMMITMENT_STATUS_FINALIZED;
 
@@ -416,16 +421,17 @@ fn validate_delegation_metadata(
     }
 }
 
-fn validate_state_buffer<'a>(
+fn validate_payload_buffer<'a>(
+    payload_buffer_account: &AccountView,
     data: &'a [u8],
     state_authority: &AccountView,
-    delegated_account: &AccountView,
-    commit_seq: u32,
+    generation: u64,
     expected_data_hash: &[u8; 32],
+    expected_lock: &Address,
 ) -> Result<&'a [u8], ProgramError> {
-    let state = StateBuffer::decode(data)?;
+    let state = PayloadBuffer::decode(data)?;
 
-    if state.discriminator() != StateBuffer::DISCRIMINATOR {
+    if state.discriminator() != PayloadBuffer::DISCRIMINATOR {
         return Err(ProgramError::InvalidAccountData);
     }
     require_eq_keys!(
@@ -433,15 +439,26 @@ fn validate_state_buffer<'a>(
         state_authority.address(),
         DlpError::InvalidAuthority
     );
-    require_eq_keys!(
-        state.account_pubkey(),
-        delegated_account.address(),
-        DlpError::InvalidDelegatedAccount
-    );
+    require_initialized_pda(
+        payload_buffer_account,
+        &[
+            PAYLOAD_BUFFER_SEED,
+            state_authority.address().as_ref(),
+            state.buffer_id().as_ref(),
+        ],
+        &crate::ID,
+        true,
+        "payload buffer",
+    )?;
     require_eq!(
-        state.commit_seq(),
-        commit_seq,
+        state.generation(),
+        generation,
         ProgramError::InvalidInstructionData
+    );
+    require_eq_keys!(
+        state.locked_by().ok_or(DlpError::PayloadBufferInUse)?,
+        expected_lock,
+        DlpError::PayloadBufferInUse
     );
     require_eq!(
         state.finalized(),
@@ -502,22 +519,37 @@ struct SelectedState<'a> {
     lamports: u64,
     owner: &'a Address,
     data_hash: &'a [u8; 32],
+    payload_buffer: &'a Address,
+    payload_generation: u64,
+    payload_lock: &'a Address,
 }
 
 impl<'a> SelectedState<'a> {
-    fn from_pending(pending: &'a PendingCommitmentView<'_>) -> Self {
+    fn from_pending(
+        pending: &'a PendingCommitmentView<'_>,
+        payload_lock: &'a Address,
+    ) -> Self {
         Self {
             lamports: pending.lamports(),
             owner: pending.owner(),
             data_hash: pending.data_hash(),
+            payload_buffer: pending.operator_payload_buffer(),
+            payload_generation: pending.operator_payload_generation(),
+            payload_lock,
         }
     }
 
-    fn from_challenge(challenge: &'a ChallengeView<'_>) -> Self {
+    fn from_challenge(
+        challenge: &'a ChallengeView<'_>,
+        payload_lock: &'a Address,
+    ) -> Self {
         Self {
             lamports: challenge.challenger_lamports(),
             owner: challenge.challenger_owner(),
             data_hash: challenge.challenger_data_hash(),
+            payload_buffer: challenge.challenger_payload_buffer(),
+            payload_generation: challenge.challenger_payload_generation(),
+            payload_lock,
         }
     }
 }
@@ -527,7 +559,7 @@ fn validate_challenge(
     challenge_account: &AccountView,
     pending_commitment: &AccountView,
     state_authority: &AccountView,
-    state_buffer: &AccountView,
+    payload_buffer: &AccountView,
     pending: &PendingCommitmentView<'_>,
 ) -> ProgramResult {
     if challenge.discriminator() != Challenge::DISCRIMINATOR {
@@ -573,8 +605,8 @@ fn validate_challenge(
         DlpError::InvalidAuthority
     );
     require_eq_keys!(
-        challenge.challenger_state_buffer(),
-        state_buffer.address(),
+        challenge.challenger_payload_buffer(),
+        payload_buffer.address(),
         ProgramError::InvalidAccountData
     );
 

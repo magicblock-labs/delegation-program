@@ -6,7 +6,7 @@ use solana_sdk_ids::system_program;
 
 use crate::pda::{
     challenge_pda, legacy_delegation_metadata_pda,
-    legacy_delegation_record_pda, pending_commitment_pda, state_buffer_pda,
+    legacy_delegation_record_pda, pending_commitment_pda,
 };
 
 /// Builds the instruction that finalizes one approved commitment.
@@ -15,12 +15,14 @@ pub fn finalize_commitment(
     delegation_cluster: Pubkey,
     account: Pubkey,
     commit_seq: u32,
+    payload_buffer: Pubkey,
 ) -> Instruction {
     finalize_commitment_with_state_authority(
         operator,
         delegation_cluster,
         account,
         commit_seq,
+        payload_buffer,
         None,
     )
 }
@@ -31,6 +33,7 @@ pub fn finalize_challenger_commitment(
     delegation_cluster: Pubkey,
     account: Pubkey,
     commit_seq: u32,
+    payload_buffer: Pubkey,
 ) -> Instruction {
     let challenge = challenge_pda(&account, commit_seq, &challenger);
 
@@ -39,6 +42,7 @@ pub fn finalize_challenger_commitment(
         delegation_cluster,
         account,
         commit_seq,
+        payload_buffer,
         Some(challenge),
     )
 }
@@ -48,6 +52,7 @@ fn finalize_commitment_with_state_authority(
     delegation_cluster: Pubkey,
     account: Pubkey,
     commit_seq: u32,
+    payload_buffer: Pubkey,
     challenge: Option<Pubkey>,
 ) -> Instruction {
     let mut accounts = vec![
@@ -56,10 +61,7 @@ fn finalize_commitment_with_state_authority(
         AccountMeta::new(account, false),
         AccountMeta::new(legacy_delegation_record_pda(&account), false),
         AccountMeta::new(legacy_delegation_metadata_pda(&account), false),
-        AccountMeta::new_readonly(
-            state_buffer_pda(&account, commit_seq, &state_authority),
-            false,
-        ),
+        AccountMeta::new(payload_buffer, false),
         AccountMeta::new_readonly(delegation_cluster, false),
         AccountMeta::new_readonly(system_program::id(), false),
     ];

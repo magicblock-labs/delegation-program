@@ -3,11 +3,12 @@ use dpi::{
     error::DlpError,
     pda::{
         CHALLENGE_SEED, DELEGATION_CLUSTER_SEED, OPERATOR_BOND_SEED,
-        PENDING_COMMITMENT_SEED,
+        PAYLOAD_BUFFER_SEED, PENDING_COMMITMENT_SEED,
     },
     Challenge, ChallengeView, DelegationCluster, OperatorBond,
-    OperatorBondView, OperatorStatus, PendingCommitment, PendingCommitmentView,
-    ResolveDisputeArgs, CHALLENGE_OUTCOME_CHALLENGER_CORRECT_OPERATOR_SLASHED,
+    OperatorBondView, OperatorStatus, PayloadBuffer, PendingCommitment,
+    PendingCommitmentView, ResolveDisputeArgs,
+    CHALLENGE_OUTCOME_CHALLENGER_CORRECT_OPERATOR_SLASHED,
     CHALLENGE_OUTCOME_NONE,
     CHALLENGE_OUTCOME_OPERATOR_CORRECT_CHALLENGER_SLASHED,
     CHALLENGE_STATUS_AWAITING_RESOLVER, CHALLENGE_STATUS_TERMINAL,
@@ -37,6 +38,7 @@ use crate::requires::{require_initialized_pda, require_owned_pda};
 /// 4: `[writable]`         challenger identity and refund account
 /// 5: `[]`                 DelegationCluster PDA
 /// 6: `[writable]`         protocol fee vault
+/// 7: `[writable]`         rejected PayloadBuffer released by this decision
 #[inline(never)]
 pub fn process_resolve_dispute(
     accounts: &[AccountView],
@@ -50,7 +52,8 @@ pub fn process_resolve_dispute(
         challenger,
         delegation_cluster,
         protocol_fee_vault,
-    ] = require_n_accounts!(accounts, 7);
+        rejected_payload_buffer,
+    ] = require_n_accounts!(accounts, 8);
 
     let args = ResolveDisputeArgs::decode(data)?;
 
@@ -94,6 +97,27 @@ pub fn process_resolve_dispute(
         pending_commitment,
         challenger,
         &pending,
+    )?;
+
+    let (expected_rejected_buffer, expected_generation, expected_lock) =
+        match args.decision() {
+            DISPUTE_DECISION_OPERATOR_STATE_CORRECT => (
+                challenge_state.challenger_payload_buffer(),
+                challenge_state.challenger_payload_generation(),
+                challenge.address(),
+            ),
+            DISPUTE_DECISION_CHALLENGER_STATE_CORRECT => (
+                pending.operator_payload_buffer(),
+                pending.operator_payload_generation(),
+                pending_commitment.address(),
+            ),
+            _ => return Err(ProgramError::InvalidInstructionData),
+        };
+    validate_rejected_payload_buffer(
+        rejected_payload_buffer,
+        expected_rejected_buffer,
+        expected_generation,
+        expected_lock,
     )?;
 
     // CHECKPOINT: MVP dispute economics are intentionally immediate and simple:
@@ -165,6 +189,49 @@ pub fn process_resolve_dispute(
         *operator_bond.status_mut() = OperatorStatus::Slashed.value();
         operator_bond.withdraw_requested_slot_mut().set(None);
     }
+
+    PayloadBuffer::decode_mut(rejected_payload_buffer)?
+        .locked_by_mut()
+        .set(None);
+
+    Ok(())
+}
+
+fn validate_rejected_payload_buffer(
+    payload_buffer: &AccountView,
+    expected_address: &pinocchio::address::Address,
+    expected_generation: u64,
+    expected_lock: &pinocchio::address::Address,
+) -> ProgramResult {
+    require_eq_keys!(
+        payload_buffer.address(),
+        expected_address,
+        ProgramError::InvalidAccountData
+    );
+    require_owned_pda(payload_buffer, &crate::ID, "payload buffer")?;
+    let data = payload_buffer.try_borrow()?;
+    let state = PayloadBuffer::decode(data.as_ref())?;
+    require_initialized_pda(
+        payload_buffer,
+        &[
+            PAYLOAD_BUFFER_SEED,
+            state.authority().as_ref(),
+            state.buffer_id().as_ref(),
+        ],
+        &crate::ID,
+        true,
+        "payload buffer",
+    )?;
+    require_eq!(
+        state.generation(),
+        expected_generation,
+        ProgramError::InvalidAccountData
+    );
+    require_eq_keys!(
+        state.locked_by().ok_or(DlpError::PayloadBufferInUse)?,
+        expected_lock,
+        DlpError::PayloadBufferInUse
+    );
 
     Ok(())
 }

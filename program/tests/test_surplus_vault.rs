@@ -204,7 +204,7 @@ async fn submit_undelegate(
         None,
         UndelegateArgs {
             settlement_lamports,
-            state_buffer_commit_seq: None,
+            payload_generation: None,
         },
     )
     .unwrap();
@@ -231,7 +231,7 @@ async fn submit_repeated_undelegate(
         None,
         UndelegateArgs {
             settlement_lamports,
-            state_buffer_commit_seq: None,
+            payload_generation: None,
         },
     )
     .unwrap();
