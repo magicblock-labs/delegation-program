@@ -1,16 +1,19 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    error::DlpError, pda::DELEGATION_STATE_SEED, CommitManyEntryHeader,
-    CommitPayloadKind, DelegationCluster, DelegationClusterView,
+    error::DlpError,
+    pda::{DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED},
+    CommitManyEntryHeader, CommitPayloadKind, DelegationCluster,
     DelegationState, DelegationStateView, UndelegationRequester,
 };
 use pinocchio::{
-    address::PDA_MARKER, error::ProgramError, AccountView, Address,
-    ProgramResult,
+    address::{address_eq, PDA_MARKER},
+    error::ProgramError,
+    AccountView, Address, ProgramResult,
 };
 use wheels::{
-    layout::{LayoutStorageMutUnchecked, PrefixDecodable},
-    require, require_eq, require_eq_keys, require_ge, require_signer,
+    layout::{Decodable, LayoutStorageMutUnchecked, PrefixDecodable},
+    require, require_eq, require_eq_keys, require_ge, require_owned_by,
+    require_signer,
 };
 
 use crate::apply_diff_in_place;
@@ -82,15 +85,7 @@ pub(crate) unsafe fn apply_commit_many(
     );
     require_signer!(current_validator);
 
-    // SAFETY: Delegate fully validates clusters before binding them to state.
-    // The cluster is read-only, not closeable, and cluster updates preserve its
-    // layout.
-    let cluster = unsafe {
-        DelegationCluster::decode_unchecked(
-            delegation_cluster.borrow_unchecked(),
-        )
-    };
-    validate_direct_cluster_policy(current_validator, &cluster)?;
+    validate_direct_cluster_policy(current_validator, delegation_cluster)?;
 
     let mut remaining = payload;
     for pair in account_pairs.chunks_exact(2) {
@@ -318,8 +313,25 @@ fn resolve_existing_undelegation_requester(
 #[inline(always)]
 fn validate_direct_cluster_policy(
     current_validator: &AccountView,
-    cluster: &DelegationClusterView<'_>,
+    delegation_cluster: &AccountView,
 ) -> ProgramResult {
+    require_owned_by!(delegation_cluster, &crate::ID);
+    let cluster_data = delegation_cluster.try_borrow()?;
+    let cluster = DelegationCluster::decode(cluster_data.as_ref())?;
+    require!(
+        cluster.discriminator() == DelegationCluster::DISCRIMINATOR,
+        ProgramError::InvalidAccountData
+    );
+    dpi::require_pda!(
+        delegation_cluster,
+        &[
+            DELEGATION_CLUSTER_SEED,
+            cluster.cluster_id().as_ref(),
+            &[cluster.bump()]
+        ],
+        &crate::ID,
+        false
+    );
     require!(!cluster.paused(), ProgramError::InvalidAccountData);
     require_eq!(
         cluster.challenge_config().is_none(),

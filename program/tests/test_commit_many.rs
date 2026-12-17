@@ -18,9 +18,9 @@ use solana_program::{
 use solana_program_test::{BanksClient, ProgramTest};
 use solana_sdk::{
     account::Account,
-    instruction::Instruction,
+    instruction::{Instruction, InstructionError},
     signature::{Keypair, Signer},
-    transaction::Transaction,
+    transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
 use wheels::layout::{Decodable, Encodable};
@@ -130,6 +130,47 @@ async fn test_commit_many_staged_applies_shared_payload_buffer() {
 
     assert_entry(&context, 0, &first_data, 1, false).await;
     assert_entry(&context, 1, &second_data, 1, false).await;
+}
+
+#[tokio::test]
+async fn test_commit_many_rejects_invalid_cluster_accounts() {
+    let context = setup_test(1).await;
+    let entry = &context.entries[0];
+    let entries = [CommitManyEntry {
+        delegated_account: entry.account,
+        commit_seq: 1,
+        allow_undelegation: false,
+        payload_kind: CommitPayloadKind::FullData,
+        payload: &entry.initial_data,
+    }];
+    let validator = context.validator.pubkey();
+    for (cluster, expected_error) in [
+        (validator, InstructionError::InvalidAccountOwner),
+        (
+            surplus_vault_pda(&context.cluster),
+            InstructionError::Custom(
+                wheels::DataLayoutError::InvalidDataLength as u32,
+            ),
+        ),
+    ] {
+        let instruction =
+            commit_many_inline(validator, cluster, &entries).unwrap();
+        let transaction = Transaction::new_signed_with_payer(
+            &[instruction],
+            Some(&context.payer.pubkey()),
+            &[&context.payer, &context.validator],
+            context.banks.get_latest_blockhash().await.unwrap(),
+        );
+        let error = context
+            .banks
+            .process_transaction(transaction)
+            .await
+            .unwrap_err();
+        assert_eq!(
+            error.unwrap(),
+            TransactionError::InstructionError(0, expected_error)
+        );
+    }
 }
 
 async fn assert_entry(
