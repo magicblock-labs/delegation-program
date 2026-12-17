@@ -89,8 +89,12 @@ pub fn process_challenger_reveal(
         pending_commitment,
         challenger,
         &pending,
-        clock.slot,
     )?;
+    require_le!(
+        clock.slot,
+        challenge_state.reveal_deadline_slot(),
+        ProgramError::InvalidInstructionData
+    );
 
     validate_payload_buffer(
         operator_payload_buffer,
@@ -136,17 +140,13 @@ pub fn process_challenger_reveal(
                 true,
             )
         } else if opened_state_hash == *pending.account_state_hash() {
-            let penalty_lamports = match_penalty_lamports(
+            settle_challenge_penalty(
+                challenge,
+                protocol_fee_vault,
+                challenger,
                 challenge_state.challenger_stake_lamports(),
                 pending.match_penalty_bps(),
             )?;
-            let refund_lamports = challenge_state
-                .challenger_stake_lamports()
-                .checked_sub(penalty_lamports)
-                .ok_or(DlpError::Overflow)?;
-
-            move_lamports(challenge, protocol_fee_vault, penalty_lamports)?;
-            move_lamports(challenge, challenger, refund_lamports)?;
             (
                 CHALLENGE_STATUS_TERMINAL,
                 CHALLENGE_OUTCOME_MATCHING_STATE_CHALLENGER_PENALIZED,
@@ -193,7 +193,7 @@ pub fn process_challenger_reveal(
     Ok(())
 }
 
-fn validate_delegation_cluster(
+pub(super) fn validate_delegation_cluster(
     delegation_cluster: &dpi::DelegationClusterView<'_>,
     delegation_cluster_account: &AccountView,
     pending: &PendingCommitmentView<'_>,
@@ -230,7 +230,7 @@ fn validate_delegation_cluster(
     Ok(())
 }
 
-fn validate_pending_commitment(
+pub(super) fn validate_pending_commitment(
     pending: &PendingCommitmentView<'_>,
     pending_commitment: &AccountView,
     challenge: &AccountView,
@@ -274,13 +274,12 @@ fn validate_pending_commitment(
     Ok(())
 }
 
-fn validate_challenge(
+pub(super) fn validate_challenge(
     challenge_state: &ChallengeView<'_>,
     challenge: &AccountView,
     pending_commitment: &AccountView,
     challenger: &AccountView,
     pending: &PendingCommitmentView<'_>,
-    current_slot: u64,
 ) -> ProgramResult {
     if challenge_state.discriminator() != Challenge::DISCRIMINATOR {
         return Err(ProgramError::InvalidAccountData);
@@ -323,11 +322,6 @@ fn validate_challenge(
     require_eq!(
         challenge_state.state_commitment_hash(),
         pending.state_commitment_hash(),
-        ProgramError::InvalidInstructionData
-    );
-    require_le!(
-        current_slot,
-        challenge_state.reveal_deadline_slot(),
         ProgramError::InvalidInstructionData
     );
 
@@ -392,14 +386,19 @@ fn validate_payload_buffer(
     Ok(())
 }
 
-fn match_penalty_lamports(
-    stake_lamports: u64,
-    match_penalty_bps: u16,
-) -> Result<u64, ProgramError> {
-    Ok(stake_lamports
-        .checked_mul(match_penalty_bps as u64)
-        .ok_or(DlpError::Overflow)?
-        / 10_000)
+pub(super) fn settle_challenge_penalty(
+    challenge: &AccountView,
+    vault: &AccountView,
+    challenger: &AccountView,
+    stake: u64,
+    penalty_bps: u16,
+) -> ProgramResult {
+    let penalty =
+        u64::try_from(u128::from(stake) * u128::from(penalty_bps) / 10_000)
+            .map_err(|_| DlpError::Overflow)?;
+    let refund = stake.checked_sub(penalty).ok_or(DlpError::Overflow)?;
+    move_lamports(challenge, vault, penalty)?;
+    move_lamports(challenge, challenger, refund)
 }
 
 fn move_lamports(
