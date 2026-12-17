@@ -15,7 +15,11 @@
 //! and blocking otherwise independent steady-state commits.
 
 mod commit_inline;
+mod commit_many_inline;
+mod commit_many_staged;
 mod commit_staged;
 
 pub use commit_inline::*;
+pub use commit_many_inline::*;
+pub use commit_many_staged::*;
 pub use commit_staged::*;
