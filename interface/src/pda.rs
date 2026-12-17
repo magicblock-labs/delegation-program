@@ -153,7 +153,7 @@ pub fn protocol_fees_vault_pda() -> Address {
     Address::find_program_address(&[PROTOCOL_FEES_VAULT_SEED], &crate::ID).0
 }
 
-/// Derives the legacy DelegationRecord consumed temporarily by fraud proofs.
+/// Derives the legacy DelegationRecord PDA used by v1 delegations.
 pub fn legacy_delegation_record_pda(delegated_account: &Address) -> Address {
     Address::find_program_address(
         &[
@@ -165,7 +165,7 @@ pub fn legacy_delegation_record_pda(delegated_account: &Address) -> Address {
     .0
 }
 
-/// Derives the legacy DelegationMetadata consumed temporarily by fraud proofs.
+/// Derives the legacy DelegationMetadata PDA used by v1 delegations.
 pub fn legacy_delegation_metadata_pda(delegated_account: &Address) -> Address {
     Address::find_program_address(
         &[

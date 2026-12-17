@@ -507,6 +507,7 @@ async fn setup_commit_inline_test(
             .minimum_balance(INITIAL_DATA.len()),
         last_commit_seq: 0,
         undelegation_requester: undelegation_requester.value(),
+        finalized_lamports: None,
         resize_args: None,
     }
     .encode()

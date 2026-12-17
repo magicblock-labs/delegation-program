@@ -23,10 +23,8 @@ use crate::{
 
 /// Return a delegated account to its original owner.
 ///
-/// This instruction serves both cluster modes: Direct or FraudProof. Direct
-/// undelegation settles the requested lamport balance from the cluster surplus
-/// vault. FraudProof finalization has already settled the selected balance, so
-/// that mode skips the settlement step here.
+/// Direct clusters settle the balance supplied by the current validator. Challenge
+/// clusters settle the balance selected by fraud-proof finalization.
 ///
 /// Ordinary-size accounts reuse `DelegationState` as the temporary byte buffer
 /// passed to the owner callback. If the account exceeds Solana's one-instruction
@@ -98,13 +96,13 @@ pub fn process_undelegate(
         _ => return Err(ProgramError::InvalidInstructionData),
     };
 
-    let (state_bump, rent_reserve_lamports, direct_cluster) = {
+    let (state_bump, rent_reserve_lamports, settlement_lamports) = {
         // SAFETY: No account-data reference is alive yet. The canonical state
         // address authenticated below makes it distinct from the delegated
         // account, and its stored cluster binding makes it distinct from the
         // cluster read later.
         let state_data = unsafe { delegation_state.borrow_unchecked() };
-        require_ge!(
+        require_eq!(
             state_data.len(),
             DelegationState::DATA_LEN,
             ProgramError::InvalidAccountData
@@ -194,10 +192,17 @@ pub fn process_undelegate(
         );
         validate_surplus_vault(surplus_vault, &cluster, true)?;
 
+        let settlement_lamports = if cluster.challenge_config().is_some() {
+            state
+                .finalized_lamports()
+                .ok_or(DlpError::InvalidDelegatedState)?
+        } else {
+            args.settlement_lamports()
+        };
         (
             state_bump,
             state.rent_reserve_lamports(),
-            cluster.challenge_config().is_none(),
+            settlement_lamports,
         )
     };
 
@@ -207,14 +212,12 @@ pub fn process_undelegate(
         DlpError::InvalidDelegatedState
     );
 
-    if direct_cluster {
-        settle_exit_lamports(
-            delegated_account,
-            surplus_vault,
-            args.settlement_lamports(),
-            rent_reserve_lamports,
-        )?;
-    }
+    settle_exit_lamports(
+        delegated_account,
+        surplus_vault,
+        settlement_lamports,
+        rent_reserve_lamports,
+    )?;
 
     if !delegated_account.is_data_empty() {
         require!(owner_program.executable(), ProgramError::InvalidAccountData);

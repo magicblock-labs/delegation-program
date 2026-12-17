@@ -31,6 +31,8 @@ use solana_sdk::{
 use solana_sdk_ids::system_program;
 use wheels::layout::Encodable;
 
+mod fixtures;
+
 const OWNER_PROGRAM_ID: Pubkey =
     solana_sdk::pubkey!("8qbHbw2BbbTHBW1sbeqakYXV7xPC7rULpRvbi3L6jUjL");
 const TRUNCATING_OWNER_ID: Pubkey = Pubkey::new_from_array([3; 32]);
@@ -120,11 +122,15 @@ async fn test_undelegate_assigns_account_without_recreating_it() {
 
 #[tokio::test]
 async fn test_undelegate_empty_system_account_without_callback() {
-    let context = setup_undelegate_test(
+    let finalized_lamports = ACCOUNT_LAMPORTS - 1_000;
+    let context = setup_undelegate_test_with_balances(
         vec![],
         system_program::id(),
         UndelegationRequester::Validator,
         false,
+        ACCOUNT_LAMPORTS,
+        0,
+        Some(finalized_lamports),
     )
     .await;
 
@@ -140,7 +146,7 @@ async fn test_undelegate_empty_system_account_without_callback() {
         .unwrap();
     assert_eq!(delegated_account.owner, system_program::id());
     assert!(delegated_account.data.is_empty());
-    assert_eq!(delegated_account.lamports, ACCOUNT_LAMPORTS);
+    assert_eq!(delegated_account.lamports, finalized_lamports);
 }
 
 #[tokio::test]
@@ -152,6 +158,7 @@ async fn test_undelegate_preserves_direct_base_top_up() {
         false,
         ACCOUNT_LAMPORTS,
         DIRECT_BASE_TOP_UP,
+        None,
     )
     .await;
 
@@ -181,6 +188,7 @@ async fn test_undelegate_zero_surplus_round_trip() {
         false,
         account_rent,
         0,
+        None,
     )
     .await;
     let surplus_vault = surplus_vault_pda(&context.delegation_cluster);
@@ -485,6 +493,7 @@ async fn setup_undelegate_test(
         paused,
         ACCOUNT_LAMPORTS,
         0,
+        None,
     )
     .await
 }
@@ -496,6 +505,7 @@ async fn setup_undelegate_test_with_balances(
     paused: bool,
     delegated_lamports: u64,
     direct_base_top_up: u64,
+    finalized_lamports: Option<u64>,
 ) -> UndelegateTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
@@ -582,7 +592,12 @@ async fn setup_undelegate_test_with_balances(
         paused,
         protocol_fee_vault: Pubkey::new_unique(),
         surplus_vault,
-        challenge_config: None,
+        challenge_config: finalized_lamports.and_then(|_| {
+            fixtures::cluster::challenge_cluster_args(
+                current_validator.pubkey(),
+            )
+            .challenge_config
+        }),
     }
     .encode()
     .unwrap();
@@ -632,6 +647,7 @@ async fn setup_undelegate_test_with_balances(
         rent_reserve_lamports: account_rent,
         last_commit_seq: 1,
         undelegation_requester: requester.value(),
+        finalized_lamports,
         resize_args: None,
     }
     .encode()

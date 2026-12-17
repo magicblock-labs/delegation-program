@@ -36,9 +36,6 @@ pub struct DelegationState {
     /// retains only its rent reserve and the shared vault cannot identify each
     /// account's contribution. The validator therefore reads this immutable
     /// value to initialize or reconstruct the account on the ER.
-    ///
-    /// Later commits do not update it. Undelegate receives the final ER balance
-    /// separately as `settlement_lamports`.
     pub delegated_lamports: u64,
 
     /// Current minimum rent for the delegated account's data length.
@@ -59,6 +56,10 @@ pub struct DelegationState {
 
     /// Who requested undelegation, stored as `UndelegationRequester::value()`.
     pub undelegation_requester: u8,
+
+    /// Latest balance accepted by Challenge finalization, paid at undelegation.
+    /// Direct delegations leave this unset and settle the validator-supplied balance.
+    pub finalized_lamports: Option<u64>,
 
     /// Resize operation awaiting its matching commit.
     ///

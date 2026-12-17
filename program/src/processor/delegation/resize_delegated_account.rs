@@ -168,6 +168,26 @@ pub fn process_resize_delegated_account(
     } else {
         target_data_len
     };
+    let next_rent_reserve_lamports = resize_with_vault_rent(
+        delegated_account,
+        surplus_vault,
+        rent_reserve_lamports,
+        next_data_len,
+    )?;
+    state
+        .rent_reserve_lamports_mut()
+        .set(next_rent_reserve_lamports);
+
+    Ok(())
+}
+
+/// Funds growth or returns released rent before the new account size is applied.
+pub(crate) fn resize_with_vault_rent(
+    delegated_account: &AccountView,
+    surplus_vault: &AccountView,
+    rent_reserve_lamports: u64,
+    next_data_len: usize,
+) -> Result<u64, ProgramError> {
     let rent = Rent::get()?;
     let next_rent_reserve_lamports = rent.try_minimum_balance(next_data_len)?;
 
@@ -194,9 +214,5 @@ pub fn process_resize_delegated_account(
         surplus_vault.lamports_increment_by(released_rent)?;
     }
 
-    state
-        .rent_reserve_lamports_mut()
-        .set(next_rent_reserve_lamports);
-
-    Ok(())
+    Ok(next_rent_reserve_lamports)
 }

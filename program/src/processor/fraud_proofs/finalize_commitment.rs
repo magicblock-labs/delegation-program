@@ -1,15 +1,13 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
-    legacy::state::{
-        DelegationMetadataFast, DelegationRecord, UndelegationRequester,
-    },
     pda::{
         CHALLENGE_SEED, DELEGATION_CLUSTER_SEED, PAYLOAD_BUFFER_SEED,
         PENDING_COMMITMENT_SEED,
     },
-    Challenge, ChallengeView, DelegationCluster, PayloadBuffer,
-    PendingCommitment, PendingCommitmentView,
+    Challenge, ChallengeView, DelegationCluster, DelegationState,
+    PayloadBuffer, PendingCommitment, PendingCommitmentView,
+    UndelegationRequester,
     CHALLENGE_OUTCOME_CHALLENGER_CORRECT_OPERATOR_SLASHED,
     CHALLENGE_STATUS_TERMINAL, PENDING_COMMITMENT_STATUS_ACTIVE,
     PENDING_COMMITMENT_STATUS_FINALIZED,
@@ -21,40 +19,35 @@ use dpi::{
 use pinocchio::{
     address::Address,
     error::ProgramError,
-    sysvars::{clock::Clock, rent::Rent, Sysvar},
+    sysvars::{clock::Clock, Sysvar},
     AccountView, ProgramResult,
 };
-use pinocchio_system::instructions as system;
 use wheels::{
     layout::Decodable, require, require_eq, require_eq_keys, require_ge,
     require_gt, require_n_accounts_with_optionals, require_signer,
 };
 
 use crate::{
-    legacy::processor::fast::{
-        to_pinocchio_program_error, utils::LamportsOperation,
+    processor::{
+        internal::{validate_fraud_proof_delegation, validate_surplus_vault},
+        resize_with_vault_rent,
     },
-    requires::{
-        require_initialized_delegation_metadata,
-        require_initialized_delegation_record, require_initialized_pda,
-        require_owned_pda,
-    },
+    requires::{require_initialized_pda, require_owned_pda},
 };
 
 /// Finalize one approved account-state commitment.
 ///
 /// Accounts:
-/// 0: `[signer, writable]` state authority and settlement account
+/// 0: `[signer]`          selected state authority
 ///                          (operator for active/operator-correct; challenger
 ///                          for challenger-correct)
 /// 1: `[writable]`         PendingCommitment PDA
 /// 2: `[writable]`         delegated account
-/// 3: `[writable]`         DelegationRecord PDA
-/// 4: `[writable]`         DelegationMetadata PDA
-/// 5: `[writable]`         selected and locked PayloadBuffer PDA
-/// 6: `[]`                 DelegationCluster PDA
-/// 7: `[]`                 system program, required by system CPI
-/// 8: `[]`                 terminal Challenge PDA for challenger state, optional
+/// 3: `[writable]`         DelegationState PDA
+/// 4: `[writable]`         selected and locked PayloadBuffer PDA
+/// 5: `[]`                 DelegationCluster PDA
+/// 6: `[writable]`         cluster SurplusVault PDA for rent changes
+/// 7: `[]`                 terminal Challenge PDA for challenger state, optional
 #[inline(never)]
 pub fn process_finalize_commitment(
     accounts: &[AccountView],
@@ -65,14 +58,13 @@ pub fn process_finalize_commitment(
             state_authority, // force multi-line
             pending_commitment,
             delegated_account,
-            delegation_record,
-            delegation_metadata,
+            delegation_state,
             payload_buffer,
             delegation_cluster,
-            _system_program,
+            surplus_vault,
         ],
         optional_accounts,
-    ) = require_n_accounts_with_optionals!(accounts, 8);
+    ) = require_n_accounts_with_optionals!(accounts, 7);
 
     let challenge = match optional_accounts.len() {
         0 => None,
@@ -82,7 +74,7 @@ pub fn process_finalize_commitment(
 
     require_eq!(data.len(), 0, ProgramError::InvalidInstructionData);
     require_signer!(state_authority);
-    if !state_authority.is_writable() || !delegated_account.is_writable() {
+    if !delegated_account.is_writable() {
         return Err(ProgramError::Immutable);
     }
 
@@ -108,8 +100,7 @@ pub fn process_finalize_commitment(
 
     // CHECKPOINT: A resolver decision makes the selected state immediately
     // finalizable, so resolved paths bypass the happy-path window and approval
-    // checks. Until a settlement vault exists, the selected state's authority
-    // also signs and settles its lamport delta.
+    // checks.
     let selected_state =
         match (pending.status(), pending.resolved_state_source()) {
             (PENDING_COMMITMENT_STATUS_ACTIVE, None) => {
@@ -185,28 +176,19 @@ pub fn process_finalize_commitment(
         &pending,
     )?;
 
-    require_initialized_delegation_record(
-        delegated_account,
-        delegation_record,
-        true,
-    )?;
     require_eq_keys!(
-        pending.delegation_record(),
-        delegation_record.address(),
+        pending.delegation_state(),
+        delegation_state.address(),
         ProgramError::InvalidAccountData
     );
-    require_initialized_delegation_metadata(
+    let reserve = validate_fraud_proof_delegation(
+        delegation_state,
         delegated_account,
-        delegation_metadata,
-        true,
-    )?;
-
-    let record_lamports = validate_delegation_record(
-        delegation_record,
         delegation_cluster,
         selected_state.owner,
+        pending.commit_seq(),
+        true,
     )?;
-    validate_delegation_metadata(delegation_metadata, pending.commit_seq())?;
 
     let payload_buffer_data = payload_buffer.try_borrow()?;
     let raw_state = validate_payload_buffer(
@@ -223,40 +205,39 @@ pub fn process_finalize_commitment(
         ProgramError::InvalidAccountData
     );
 
-    delegated_account.resize(raw_state.len())?;
-    settle_lamports(
-        state_authority,
-        delegated_account,
-        record_lamports,
-        selected_state.lamports,
-    )?;
-    require_rent_exempt(delegated_account)?;
-
-    delegated_account
-        .try_borrow_mut()?
-        .as_mut()
-        .copy_from_slice(raw_state);
-    drop(payload_buffer_data);
-
+    require_ge!(
+        delegated_account.lamports(),
+        reserve,
+        DlpError::InsufficientRent
+    );
+    validate_surplus_vault(surplus_vault, &delegation_cluster_state, true)?;
+    let reserve = if raw_state.len() != delegated_account.data_len() {
+        resize_with_vault_rent(
+            delegated_account,
+            surplus_vault,
+            reserve,
+            raw_state.len(),
+        )?
+    } else {
+        reserve
+    };
+    require_ge!(selected_state.lamports, reserve, DlpError::InsufficientRent);
     {
-        let mut delegation_record_data = delegation_record.try_borrow_mut()?;
-        let delegation_record_state =
-            DelegationRecord::try_from_bytes_with_discriminator_mut(
-                &mut delegation_record_data,
-            )
-            .map_err(to_pinocchio_program_error)?;
-        delegation_record_state.lamports = selected_state.lamports;
-    }
-
-    {
-        let mut metadata =
-            DelegationMetadataFast::from_account(delegation_metadata)?;
-        metadata.set_last_commit_id(u64::from(pending.commit_seq()));
+        let mut state = DelegationState::decode_mut(delegation_state)?;
+        state.rent_reserve_lamports_mut().set(reserve);
+        state
+            .finalized_lamports_mut()
+            .set(Some(selected_state.lamports));
+        delegated_account
+            .try_borrow_mut()?
+            .copy_from_slice(raw_state);
+        state.last_commit_seq_mut().set(pending.commit_seq());
         if pending.allow_undelegation() {
-            metadata
-                .set_undelegation_requester(UndelegationRequester::Validator);
+            *state.undelegation_requester_mut() =
+                UndelegationRequester::Validator.value();
         }
     }
+    drop(payload_buffer_data);
 
     drop(delegation_cluster_data);
     drop(pending_data);
@@ -369,58 +350,6 @@ fn validate_delegation_cluster(
     Ok(())
 }
 
-fn validate_delegation_record(
-    delegation_record: &AccountView,
-    delegation_cluster: &AccountView,
-    expected_owner: &Address,
-) -> Result<u64, ProgramError> {
-    let delegation_record_data = delegation_record.try_borrow()?;
-    let delegation_record_state =
-        DelegationRecord::try_from_bytes_with_discriminator(
-            &delegation_record_data,
-        )
-        .map_err(to_pinocchio_program_error)?;
-
-    require_eq_keys!(
-        &delegation_record_state.authority,
-        delegation_cluster.address(),
-        DlpError::InvalidAuthority
-    );
-    require_eq_keys!(
-        &delegation_record_state.owner,
-        expected_owner,
-        ProgramError::InvalidAccountData
-    );
-
-    Ok(delegation_record_state.lamports)
-}
-
-fn validate_delegation_metadata(
-    delegation_metadata: &AccountView,
-    commit_seq: u32,
-) -> ProgramResult {
-    let metadata = DelegationMetadataFast::from_account(delegation_metadata)?;
-    let expected_commit_seq = metadata
-        .last_commit_id()
-        .checked_add(1)
-        .ok_or(DlpError::Overflow)?;
-    require_eq!(
-        u64::from(commit_seq),
-        expected_commit_seq,
-        DlpError::NonceOutOfOrder
-    );
-
-    match metadata.undelegation_requester()? {
-        UndelegationRequester::None => Ok(()),
-        UndelegationRequester::Validator => {
-            Err(DlpError::AlreadyUndelegated.into())
-        }
-        UndelegationRequester::OwnerProgram => {
-            Err(DlpError::OwnerRequestedUndelegation.into())
-        }
-    }
-}
-
 fn validate_payload_buffer<'a>(
     payload_buffer_account: &AccountView,
     data: &'a [u8],
@@ -477,42 +406,6 @@ fn validate_payload_buffer<'a>(
     );
 
     Ok(state.payload().as_slice())
-}
-
-fn settle_lamports(
-    state_authority: &AccountView,
-    delegated_account: &AccountView,
-    record_lamports: u64,
-    committed_lamports: u64,
-) -> ProgramResult {
-    require_ge!(
-        delegated_account.lamports(),
-        record_lamports,
-        DlpError::InvalidDelegatedState
-    );
-
-    match committed_lamports.cmp(&record_lamports) {
-        std::cmp::Ordering::Greater => {
-            system::Transfer {
-                from: state_authority,
-                to: delegated_account,
-                lamports: committed_lamports
-                    .checked_sub(record_lamports)
-                    .ok_or(DlpError::Overflow)?,
-            }
-            .invoke()?;
-        }
-        std::cmp::Ordering::Less => {
-            let delta = record_lamports
-                .checked_sub(committed_lamports)
-                .ok_or(DlpError::Overflow)?;
-            delegated_account.lamports_decrement_by(delta)?;
-            state_authority.lamports_increment_by(delta)?;
-        }
-        std::cmp::Ordering::Equal => {}
-    }
-
-    Ok(())
 }
 
 struct SelectedState<'a> {
@@ -608,16 +501,6 @@ fn validate_challenge(
         challenge.challenger_payload_buffer(),
         payload_buffer.address(),
         ProgramError::InvalidAccountData
-    );
-
-    Ok(())
-}
-
-fn require_rent_exempt(account: &AccountView) -> ProgramResult {
-    require_ge!(
-        account.lamports(),
-        Rent::get()?.try_minimum_balance(account.data_len())?,
-        DlpError::InsufficientRent
     );
 
     Ok(())

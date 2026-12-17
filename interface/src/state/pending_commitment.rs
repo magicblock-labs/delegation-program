@@ -43,8 +43,8 @@ pub struct PendingCommitment {
     /// Monotonically increasing sequence number for this account's commitments.
     pub commit_seq: u32,
 
-    /// Delegation record tying this account to the ER context.
-    pub delegation_record: Address,
+    /// Canonical v2 delegation state for this account.
+    pub delegation_state: Address,
 
     /// Hash of replay/data-availability pointer bytes.
     pub da_pointer_hash: [u8; 32],

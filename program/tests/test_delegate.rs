@@ -116,6 +116,7 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
         Rent::default().minimum_balance(delegated.buffer_data.len());
     assert_eq!(delegated_account.lamports, rent_reserve);
     assert_eq!(state.delegated_lamports(), delegated.opening_lamports);
+    assert_eq!(state.finalized_lamports(), None);
     assert_eq!(state.rent_reserve_lamports(), rent_reserve);
     assert_eq!(state.last_commit_seq(), 0);
     assert_eq!(

@@ -9,11 +9,11 @@ use pinocchio::{
     ProgramResult,
 };
 use wheels::{
-    layout::LayoutStorageMutUnchecked, require, require_eq, require_eq_keys,
-    require_ge, require_signer,
+    layout::{Decodable, LayoutStorageMutUnchecked},
+    require, require_eq, require_eq_keys, require_ge, require_signer,
 };
 
-use crate::apply_diff_in_place;
+use crate::{apply_diff_in_place, requires::require_initialized_pda};
 
 pub(crate) trait CommitStateUpdate {
     fn data_len(&self) -> usize;
@@ -102,7 +102,7 @@ pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
     //    return Ok(());
     //}
 
-    require_ge!(
+    require_eq!(
         state_data.len(),
         DelegationState::DATA_LEN,
         ProgramError::InvalidAccountData
@@ -311,4 +311,51 @@ pub(crate) fn validate_commit_state(
     );
 
     Ok(())
+}
+
+/// Validates the delegation for a Challenge commitment and returns its rent reserve.
+pub(crate) fn validate_fraud_proof_delegation(
+    delegation_state: &AccountView,
+    delegated_account: &AccountView,
+    delegation_cluster: &AccountView,
+    owner: &Address,
+    commit_seq: u32,
+    writable: bool,
+) -> Result<u64, ProgramError> {
+    require_initialized_pda(
+        delegation_state,
+        &[DELEGATION_STATE_SEED, delegated_account.address().as_ref()],
+        &crate::ID,
+        writable,
+        "delegation state",
+    )?;
+    let bytes = delegation_state.try_borrow()?;
+    let state = DelegationState::decode(&bytes)?;
+    require!(
+        state.discriminator() == DelegationState::DISCRIMINATOR,
+        ProgramError::InvalidAccountData
+    );
+    require_eq_keys!(
+        state.delegated_account(),
+        delegated_account.address(),
+        DlpError::InvalidDelegatedAccount
+    );
+    validate_commit_state(delegation_cluster, &state, commit_seq)?;
+    require_eq_keys!(
+        state.original_owner(),
+        owner,
+        ProgramError::InvalidAccountData
+    );
+    match state.undelegation_requester() {
+        n if n == UndelegationRequester::None.value() => {
+            Ok(state.rent_reserve_lamports())
+        }
+        n if n == UndelegationRequester::Validator.value() => {
+            Err(DlpError::AlreadyUndelegated.into())
+        }
+        n if n == UndelegationRequester::OwnerProgram.value() => {
+            Err(DlpError::OwnerRequestedUndelegation.into())
+        }
+        _ => Err(ProgramError::InvalidAccountData),
+    }
 }

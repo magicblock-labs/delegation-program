@@ -92,7 +92,6 @@ pub(crate) fn process_delegate(
         protocol_fee_vault.address(),
         ProgramError::InvalidAccountData
     );
-    let direct_cluster = delegation_cluster_state.challenge_config().is_none();
     require!(protocol_fee_vault.is_writable(), ProgramError::Immutable);
     validate_surplus_vault(surplus_vault, &delegation_cluster_state, true)?;
     drop(delegation_cluster_data);
@@ -181,17 +180,7 @@ pub(crate) fn process_delegate(
             required_rent,
             DlpError::InsufficientRent
         );
-        let surplus_lamports = if direct_cluster {
-            delegated_account_lamports
-                .checked_sub(required_rent)
-                .ok_or(DlpError::Overflow)?
-        } else {
-            // Fraud-proof finalization still uses its existing settlement
-            // model. It will adopt this vault when #249 migrates that path to
-            // DelegationState.
-            0
-        };
-
+        let surplus_lamports = delegated_account_lamports - required_rent;
         let mut state = DelegationState::decode_mut(delegation_state)?;
         *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
         *state.bump_mut() = delegation_state_bump;
@@ -209,6 +198,7 @@ pub(crate) fn process_delegate(
         state.last_commit_seq_mut().set(0);
         *state.undelegation_requester_mut() =
             UndelegationRequester::None.value();
+        state.finalized_lamports_mut().set(None);
         state.resize_args_mut().set(None)?;
 
         let Some((account_data, source_tail)) =
