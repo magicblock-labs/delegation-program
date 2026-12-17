@@ -1,5 +1,5 @@
 use solana_address::Address;
-use wheels::fixed_offset_layout;
+use wheels::{fixed_offset_layout, layout::Decodable, DataLayoutError};
 
 use crate::ResizeDelegatedAccountArgs;
 
@@ -37,8 +37,8 @@ pub struct DelegationState {
     /// account's contribution. The validator therefore reads this immutable
     /// value to initialize or reconstruct the account on the ER.
     ///
-    /// Later commits do not update it. Undelegate receives the final ER balance
-    /// separately as `settlement_lamports`.
+    /// Direct undelegation receives the final ER balance as `settlement_lamports`.
+    /// Challenge finalization records it separately in `FraudProofDelegationState`.
     pub delegated_lamports: u64,
 
     /// Current minimum rent for the delegated account's data length.
@@ -70,6 +70,28 @@ pub struct DelegationState {
 
 impl DelegationState {
     pub const DISCRIMINATOR: [u8; 8] = *b"v2delst0";
+
+    /// Reads the common state from either cluster's account layout.
+    pub fn decode(
+        data: &[u8],
+    ) -> Result<DelegationStateView<'_>, DataLayoutError> {
+        match data.len() {
+            Self::DATA_LEN => <Self as Decodable>::decode(data),
+            FraudProofDelegationState::DATA_LEN => {
+                Ok(FraudProofDelegationState::decode(data)?.state())
+            }
+            _ => Err(DataLayoutError::InvalidDataLength),
+        }
+    }
+}
+
+/// A Challenge delegation also records the balance selected by finalization.
+/// The common prefix keeps the opening balance available to the validator.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[fixed_offset_layout(buffer_offset = any)]
+pub struct FraudProofDelegationState {
+    pub state: DelegationState,
+    pub finalized_lamports: u64,
 }
 
 /// Identifies who requested that a delegated account be undelegated.

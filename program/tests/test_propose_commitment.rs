@@ -4,10 +4,6 @@ use dpi::{
         propose_commitment, register_operator, register_verifier,
         update_delegation_cluster, update_verifier_registry, write_buffer,
     },
-    legacy::pda::{
-        delegation_metadata_pda_from_delegated_account,
-        delegation_record_pda_from_delegated_account,
-    },
     pda::{
         delegation_cluster_pda, payload_buffer_pda, pending_commitment_pda,
         verifier_registry_pda,
@@ -34,11 +30,10 @@ use wheels::layout::Decodable;
 mod fixtures;
 
 use crate::fixtures::{
+    add_fraud_proof_delegation,
     cluster::{
         challenge_cluster_args, initialize_delegation_cluster_with_identity,
     },
-    create_delegation_metadata_data_with_commit_id,
-    create_delegation_record_data,
 };
 
 #[tokio::test]
@@ -358,44 +353,14 @@ async fn setup_propose_commitment_env(
         add_lamport_account(&mut program_test, verifier.pubkey());
     }
 
-    program_test.add_account(
+    add_fraud_proof_delegation(
+        &mut program_test,
         delegated_account,
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: state_data(),
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        delegation_record_pda_from_delegated_account(&delegated_account),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: create_delegation_record_data(
-                delegation_authority,
-                propose_commitment_args().owner,
-                Some(LAMPORTS_PER_SOL),
-            ),
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        delegation_metadata_pda_from_delegated_account(&delegated_account),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: create_delegation_metadata_data_with_commit_id(
-                authority.pubkey(),
-                &[b"test-pda"],
-                setup.undelegation_requested,
-                0,
-            ),
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
+        delegation_authority,
+        propose_commitment_args().owner,
+        state_data(),
+        LAMPORTS_PER_SOL,
+        setup.undelegation_requested,
     );
 
     let (mut banks, payer, blockhash) = program_test.start().await;

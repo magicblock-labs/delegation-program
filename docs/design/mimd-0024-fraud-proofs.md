@@ -164,7 +164,7 @@ state_commitment_hash = H(
   operator_identity,
   account_pubkey,
   commit_seq,
-  delegation_record,
+  delegation_state,
   da_pointer_hash,
   account_state_hash,
   verifier_registry,
@@ -394,8 +394,8 @@ pub struct PendingCommitment {
     pub account_pubkey: Pubkey,
     /// Monotonically increasing sequence number for this account's commitments.
     pub commit_seq: u32,
-    /// Delegation metadata tying this account to the ER context.
-    pub delegation_record: Pubkey,
+    /// Canonical v2 delegation state for this account.
+    pub delegation_state: Pubkey,
     /// Hash of replay/data-availability pointer bytes.
     pub da_pointer_hash: [u8; 32],
     /// Hash of lamports, owner, and data_hash.
@@ -604,12 +604,12 @@ Commitment, approval, challenge, resolution, and finalization instructions.
 | --- | --- | --- |
 | `WriteBuffer`<ul><li>ix-data: <code>buffer_id, generation, total_len, offset, chunk</code></li><li>accounts: <strong>payer signer, authority signer, PayloadBuffer, system program</strong></li></ul> | Buffer authority | Creates or reuses a DLP-owned `PayloadBuffer` PDA at `["payload-buffer", authority, buffer_id]`. The same generation can continue or retry an upload. A newer generation resets the active payload while retaining allocated capacity. Stale generations and attempts to start a new generation while locked are rejected. |
 | `CloseBuffer`<ul><li>ix-data: <code>buffer_id, payload_buffer_bump, expected_generation</code></li><li>accounts: <strong>authority signer, PayloadBuffer, stored rent payer</strong></li></ul> | Buffer authority | Closes an unlocked buffer at the expected generation and returns its rent to the payer recorded by the first write. Cleanup is idempotent. A buffer locked by a live fraud-proof account cannot be closed. |
-| `ProposeCommitment`<ul><li>ix-data: <code>commit_seq, payload_generation, lamports, owner, allow_undelegation, da_pointer_hash, er_slot</code></li><li>accounts: <strong>current validator signer, OperatorBond, PendingCommitment, finalized operator PayloadBuffer, delegated account, DelegationRecord, DelegationMetadata, DelegationCluster, VerifierRegistry, system program</strong></li></ul> | Current validator | Requires `Challenge` mode, verifies the delegation's cluster and current validator, locks the exact operator buffer generation to the new `PendingCommitment`, selects verifiers, and starts the challenge window. `DelegationRecord` and `DelegationMetadata` are temporary v1-layout dependencies until their v2 replacement exists. |
+| `ProposeCommitment`<ul><li>ix-data: <code>commit_seq, payload_generation, lamports, owner, allow_undelegation, da_pointer_hash, er_slot</code></li><li>accounts: <strong>current validator signer, OperatorBond, PendingCommitment, finalized operator PayloadBuffer, delegated account, DelegationState, DelegationCluster, VerifierRegistry, system program</strong></li></ul> | Current validator | Requires `Challenge` mode, verifies the delegation's cluster and current validator, locks the exact operator buffer generation to the new `PendingCommitment`, selects verifiers, and starts the challenge window. |
 | `ApproveCommitment`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>verifier signer, VerifierBond, PendingCommitment</strong></li></ul> | Selected verifier | Records approval from the selected verifier. v2 MVP requires exactly one selected verifier, so no verifier index is needed. Duplicate approvals do not increase the count. |
 | `RaiseChallenge`<ul><li>ix-data: <code>state_commitment_hash, challenge_hash, stake_lamports</code></li><li>accounts: <strong>challenger signer, Challenge, PendingCommitment, DelegationCluster, system program</strong></li></ul> | Challenger | Requires the cluster stored by the pending commitment, locks challenger stake, stores the salted `challenge_hash`, and blocks normal finalization until reveal, timeout, or resolution. It does not consume challenger state bytes. |
 | `ChallengerReveal`<ul><li>ix-data: <code>payload_generation, lamports, owner, data_hash, salt</code></li><li>accounts: <strong>challenger signer, Challenge, PendingCommitment, finalized operator PayloadBuffer, finalized challenger PayloadBuffer, DelegationCluster, protocol fee vault</strong></li></ul> | Challenger | Opens the challenged state and salt and validates both payload generations. A mismatching valid reveal locks the challenger generation to the `Challenge`; invalid or matching reveals are penalized without locking it. |
 | `ResolveDispute`<ul><li>ix-data: <code>decision</code></li><li>accounts: <strong>resolver signer, Challenge, PendingCommitment, OperatorBond, challenger, DelegationCluster, protocol fee vault, rejected PayloadBuffer</strong></li></ul> | Resolver multisig | Requires the resolver and cluster stored by the pending commitment, applies the decision, and unlocks the rejected payload generation. Operator-correct sends challenger stake to the fee vault; challenger-correct refunds challenger stake and sends the operator's recorded stake to the fee vault. No payout timelock is created by the MVP. |
-| `FinalizeCommitment`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>selected state authority signer, PendingCommitment, delegated account, DelegationRecord, DelegationMetadata, selected PayloadBuffer, DelegationCluster, system program, optional Challenge</strong></li></ul> | Operator on the happy/operator-resolved path; challenger on the challenger-resolved path | Requires `Challenge` mode and the delegation-bound cluster, applies the selected state, and unlocks the selected payload generation after finalization. |
+| `FinalizeCommitment`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>selected state authority signer, PendingCommitment, delegated account, DelegationState, selected PayloadBuffer, DelegationCluster, SurplusVault, system program, optional Challenge</strong></li></ul> | Operator on the happy/operator-resolved path; challenger on the challenger-resolved path | Requires `Challenge` mode and the delegation-bound cluster, applies the selected data and logical balance, and unlocks the selected payload. Size changes move rent through the cluster vault. Undelegation pays the finalized surplus. |
 | `CloseTerminalAccounts`<ul><li>ix-data: <code>kind, account, commit_seq</code></li><li>accounts: <strong>rent recipient, record to close, parent PendingCommitment (for Challenge only)</strong></li></ul> | Anyone | Refunds a finalized, expired, or cancelled commitment to its operator. Refunds a terminal challenge to its challenger once the linked commitment is terminal or closed. |
 
 ### Low-Priority Instructions
@@ -761,7 +761,7 @@ pub struct ResolveDisputeArgs {
 
 ### Important Instruction Rules
 
-- A v2 `DelegationRecord` stores its `DelegationCluster` address as the
+- A v2 `DelegationState` stores its `DelegationCluster` address as the
   delegation authority. Validator-authorized instructions load that exact
   cluster and require its `current_validator` signer. A caller cannot choose a
   different cluster or policy at runtime.

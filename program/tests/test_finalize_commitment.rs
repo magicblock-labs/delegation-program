@@ -5,19 +5,13 @@ use dpi::{
         register_operator, register_verifier, update_verifier_registry,
         write_buffer,
     },
-    legacy::{
-        pda::{
-            delegation_metadata_pda_from_delegated_account,
-            delegation_record_pda_from_delegated_account,
-        },
-        state::{DelegationMetadata, DelegationRecord, UndelegationRequester},
-    },
-    pda::{payload_buffer_pda, pending_commitment_pda},
-    PendingCommitment, ProposeCommitmentArgs, RegisterOperatorArgs,
-    RegisterVerifierArgs, UpdateVerifierRegistryArgs, VerifierRegistryAction,
+    pda::{delegation_state_pda, payload_buffer_pda, pending_commitment_pda},
+    DelegationState, FraudProofDelegationState, PendingCommitment,
+    ProposeCommitmentArgs, RegisterOperatorArgs, RegisterVerifierArgs,
+    UndelegationRequester, UpdateVerifierRegistryArgs, VerifierRegistryAction,
     WriteBufferArgs, PENDING_COMMITMENT_STATUS_FINALIZED,
 };
-use solana_program::native_token::LAMPORTS_PER_SOL;
+use solana_program::{native_token::LAMPORTS_PER_SOL, rent::Rent};
 use solana_program_test::{
     BanksClientError, ProgramTest, ProgramTestBanksClientExt,
     ProgramTestContext,
@@ -36,10 +30,10 @@ use wheels::layout::Decodable;
 mod fixtures;
 
 use crate::fixtures::{
+    add_fraud_proof_delegation,
     cluster::{
         challenge_cluster_args, initialize_delegation_cluster_with_identity,
     },
-    create_delegation_metadata_data, create_delegation_record_data,
 };
 
 #[tokio::test]
@@ -66,16 +60,13 @@ async fn test_finalize_commitment() {
         .unwrap()
         .unwrap();
     assert_eq!(delegated_account.data, env.final_state_data);
-    assert_eq!(delegated_account.lamports, env.committed_lamports);
-
-    let delegation_record = read_delegation_record(&mut env).await;
-    assert_eq!(delegation_record.lamports, env.committed_lamports);
-
-    let delegation_metadata = read_delegation_metadata(&mut env).await;
-    assert_eq!(
-        delegation_metadata.last_commit_id,
-        u64::from(env.commit_seq)
-    );
+    let reserve = Rent::default().minimum_balance(env.final_state_data.len());
+    assert_eq!(delegated_account.lamports, reserve);
+    let data = read_delegation_state(&mut env).await.data;
+    let state = FraudProofDelegationState::decode(&data).unwrap();
+    assert_eq!(state.state().rent_reserve_lamports(), reserve);
+    assert_eq!(state.finalized_lamports(), env.committed_lamports);
+    assert_eq!(state.state().last_commit_seq(), env.commit_seq);
 }
 
 #[tokio::test]
@@ -90,10 +81,10 @@ async fn test_finalize_commitment_records_validator_undelegation_request() {
     finalize(&mut env).await.unwrap();
 
     assert_eq!(
-        read_delegation_metadata(&mut env)
-            .await
-            .undelegation_requester,
-        UndelegationRequester::Validator
+        DelegationState::decode(&read_delegation_state(&mut env).await.data)
+            .unwrap()
+            .undelegation_requester(),
+        UndelegationRequester::Validator.value()
     );
 }
 
@@ -153,20 +144,14 @@ async fn test_finalize_commitment_fails_with_owner_mismatch() {
         setup_finalize_commitment_env(LAMPORTS_PER_SOL, LAMPORTS_PER_SOL).await;
 
     propose(&mut env).await.unwrap();
-    let delegation_record =
-        delegation_record_pda_from_delegated_account(&env.delegated_account);
-    let account = AccountSharedData::from(Account {
-        lamports: LAMPORTS_PER_SOL,
-        data: create_delegation_record_data(
-            env.delegation_cluster,
-            Pubkey::new_unique(),
-            Some(LAMPORTS_PER_SOL),
-        ),
-        owner: dpi::ID,
-        executable: false,
-        rent_epoch: 0,
-    });
-    env.context.set_account(&delegation_record, &account);
+    let mut account = read_delegation_state(&mut env).await;
+    account.data[DelegationState::OFFSET_ORIGINAL_OWNER
+        ..DelegationState::OFFSET_ORIGINAL_OWNER + 32]
+        .copy_from_slice(Pubkey::new_unique().as_ref());
+    env.context.set_account(
+        &delegation_state_pda(&env.delegated_account),
+        &AccountSharedData::from(account),
+    );
     approve(&mut env).await.unwrap();
     warp_past_challenge_window(&mut env).await;
 
@@ -191,14 +176,18 @@ async fn test_finalize_commitment_lamport_increase() {
 
     assert_eq!(
         balance(&mut env.context, env.operator.pubkey()).await,
-        operator_balance_before - 1_000
+        operator_balance_before
     );
     assert_eq!(
         balance(&mut env.context, env.delegated_account).await,
-        env.committed_lamports
+        Rent::default().minimum_balance(env.final_state_data.len())
     );
     assert_eq!(
-        read_delegation_record(&mut env).await.lamports,
+        FraudProofDelegationState::decode(
+            &read_delegation_state(&mut env).await.data
+        )
+        .unwrap()
+        .finalized_lamports(),
         env.committed_lamports
     );
 }
@@ -221,14 +210,18 @@ async fn test_finalize_commitment_lamport_decrease() {
 
     assert_eq!(
         balance(&mut env.context, env.operator.pubkey()).await,
-        operator_balance_before + 1_000
+        operator_balance_before
     );
     assert_eq!(
         balance(&mut env.context, env.delegated_account).await,
-        env.committed_lamports
+        Rent::default().minimum_balance(env.final_state_data.len())
     );
     assert_eq!(
-        read_delegation_record(&mut env).await.lamports,
+        FraudProofDelegationState::decode(
+            &read_delegation_state(&mut env).await.data
+        )
+        .unwrap()
+        .finalized_lamports(),
         env.committed_lamports
     );
 }
@@ -284,43 +277,14 @@ async fn setup_finalize_commitment_env(
     add_lamport_account(&mut program_test, operator.pubkey());
     add_lamport_account(&mut program_test, verifier.pubkey());
 
-    program_test.add_account(
+    add_fraud_proof_delegation(
+        &mut program_test,
         delegated_account,
-        Account {
-            lamports: record_lamports,
-            data: vec![1, 2],
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        delegation_record_pda_from_delegated_account(&delegated_account),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: create_delegation_record_data(
-                delegation_cluster,
-                account_owner,
-                Some(record_lamports),
-            ),
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        delegation_metadata_pda_from_delegated_account(&delegated_account),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: create_delegation_metadata_data(
-                authority.pubkey(),
-                &[],
-                false,
-            ),
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
+        delegation_cluster,
+        account_owner,
+        vec![1, 2],
+        record_lamports,
+        false,
     );
 
     let mut context = program_test.start_with_context().await;
@@ -561,36 +525,12 @@ async fn read_pending_commitment(
     }
 }
 
-async fn read_delegation_record(
-    env: &mut FinalizeCommitmentEnv,
-) -> DelegationRecord {
-    let account = env
-        .context
+async fn read_delegation_state(env: &mut FinalizeCommitmentEnv) -> Account {
+    env.context
         .banks_client
-        .get_account(delegation_record_pda_from_delegated_account(
-            &env.delegated_account,
-        ))
+        .get_account(delegation_state_pda(&env.delegated_account))
         .await
         .unwrap()
-        .unwrap();
-
-    *DelegationRecord::try_from_bytes_with_discriminator(&account.data).unwrap()
-}
-
-async fn read_delegation_metadata(
-    env: &mut FinalizeCommitmentEnv,
-) -> DelegationMetadata {
-    let account = env
-        .context
-        .banks_client
-        .get_account(delegation_metadata_pda_from_delegated_account(
-            &env.delegated_account,
-        ))
-        .await
-        .unwrap()
-        .unwrap();
-
-    DelegationMetadata::try_from_bytes_with_discriminator(&account.data)
         .unwrap()
 }
 

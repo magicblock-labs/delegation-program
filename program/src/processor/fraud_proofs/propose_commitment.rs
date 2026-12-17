@@ -1,9 +1,6 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
-    legacy::state::{
-        DelegationMetadataRef, DelegationRecord, UndelegationRequester,
-    },
     pda::{
         DELEGATION_CLUSTER_SEED, OPERATOR_BOND_SEED, PAYLOAD_BUFFER_SEED,
         PENDING_COMMITMENT_SEED, VERIFIER_REGISTRY_SEED,
@@ -26,14 +23,10 @@ use wheels::{
 };
 
 use crate::{
-    legacy::processor::fast::{
-        to_pinocchio_program_error,
-        utils::pda::{create_pda, AccountSpace},
-    },
+    legacy::processor::fast::utils::pda::{create_pda, AccountSpace},
     requires::{
-        require_initialized_delegation_metadata,
-        require_initialized_delegation_record, require_initialized_pda,
-        require_owned_pda, require_uninitialized_pda, StandardCtx,
+        require_initialized_pda, require_owned_pda, require_uninitialized_pda,
+        StandardCtx,
     },
 };
 
@@ -45,11 +38,10 @@ use crate::{
 /// 2: `[writable]`         PendingCommitment PDA
 /// 3: `[writable]`         finalized operator PayloadBuffer PDA
 /// 4: `[]`                 delegated account
-/// 5: `[]`                 DelegationRecord PDA
-/// 6: `[]`                 DelegationMetadata PDA
-/// 7: `[]`                 DelegationCluster PDA
-/// 8: `[writable]`         VerifierRegistry PDA
-/// 9: `[]`                 system program, required by system CPI
+/// 5: `[]`                 DelegationState PDA
+/// 6: `[]`                 DelegationCluster PDA
+/// 7: `[writable]`         VerifierRegistry PDA
+/// 8: `[]`                 system program, required by system CPI
 #[inline(never)]
 pub fn process_propose_commitment(
     accounts: &[AccountView],
@@ -61,12 +53,11 @@ pub fn process_propose_commitment(
         pending_commitment,
         payload_buffer,
         delegated_account,
-        delegation_record,
-        delegation_metadata,
+        delegation_state,
         delegation_cluster,
         verifier_registry,
         _system_program,
-    ] = require_n_accounts!(accounts, 10);
+    ] = require_n_accounts!(accounts, 9);
 
     let args = ProposeCommitmentArgs::decode(data)?;
 
@@ -100,16 +91,6 @@ pub fn process_propose_commitment(
         "operator bond",
     )?;
     let commit_seq_bytes = args.commit_seq().to_le_bytes();
-    require_initialized_delegation_record(
-        delegated_account,
-        delegation_record,
-        false,
-    )?;
-    require_initialized_delegation_metadata(
-        delegated_account,
-        delegation_metadata,
-        false,
-    )?;
     require_initialized_pda(
         verifier_registry,
         &[
@@ -144,43 +125,14 @@ pub fn process_propose_commitment(
     )?;
     drop(payload_buffer_data);
 
-    let delegation_record_data = delegation_record.try_borrow()?;
-    let delegation_record_state =
-        DelegationRecord::try_from_bytes_with_discriminator(
-            &delegation_record_data,
-        )
-        .map_err(to_pinocchio_program_error)?;
-    require_eq_keys!(
-        &delegation_record_state.authority,
-        delegation_cluster.address(),
-        DlpError::InvalidAuthority
-    );
-    require_eq_keys!(
-        &delegation_record_state.owner,
+    super::validate_fraud_proof_delegation(
+        delegation_state,
+        delegated_account,
+        delegation_cluster,
         args.owner(),
-        ProgramError::InvalidAccountData
-    );
-    drop(delegation_record_data);
-
-    let delegation_metadata =
-        DelegationMetadataRef::from_account(delegation_metadata)?;
-    require_eq!(
-        u64::from(args.commit_seq()),
-        delegation_metadata
-            .last_commit_id()
-            .checked_add(1)
-            .ok_or(DlpError::Overflow)?,
-        DlpError::NonceOutOfOrder
-    );
-    match delegation_metadata.undelegation_requester()? {
-        UndelegationRequester::None => {}
-        UndelegationRequester::Validator => {
-            return Err(DlpError::AlreadyUndelegated.into());
-        }
-        UndelegationRequester::OwnerProgram => {
-            return Err(DlpError::OwnerRequestedUndelegation.into());
-        }
-    }
+        args.commit_seq(),
+        false,
+    )?;
 
     let verifier_registry_data = verifier_registry.try_borrow()?;
     let verifier_registry_view =
@@ -225,7 +177,7 @@ pub fn process_propose_commitment(
             operator_identity: current_validator.address(),
             account_pubkey: delegated_account.address(),
             commit_seq: args.commit_seq(),
-            delegation_record: delegation_record.address(),
+            delegation_state: delegation_state.address(),
             da_pointer_hash: args.da_pointer_hash(),
             account_state_hash: &account_state_hash,
             allow_undelegation: args.allow_undelegation(),
@@ -241,7 +193,7 @@ pub fn process_propose_commitment(
         operator_bond: operator_bond.address().to_bytes().into(),
         account_pubkey: delegated_account.address().to_bytes().into(),
         commit_seq: args.commit_seq(),
-        delegation_record: delegation_record.address().to_bytes().into(),
+        delegation_state: *delegation_state.address(),
         da_pointer_hash: *args.da_pointer_hash(),
         account_state_hash,
         data_hash,
@@ -474,7 +426,7 @@ struct StateCommitmentHashInput<'a> {
     operator_identity: &'a Address,
     account_pubkey: &'a Address,
     commit_seq: u32,
-    delegation_record: &'a Address,
+    delegation_state: &'a Address,
     da_pointer_hash: &'a [u8; 32],
     account_state_hash: &'a [u8; 32],
     allow_undelegation: bool,
@@ -489,7 +441,7 @@ fn state_commitment_hash(input: StateCommitmentHashInput<'_>) -> [u8; 32] {
         input.operator_identity.as_ref(),
         input.account_pubkey.as_ref(),
         &input.commit_seq.to_le_bytes(),
-        input.delegation_record.as_ref(),
+        input.delegation_state.as_ref(),
         input.da_pointer_hash,
         input.account_state_hash,
         &[input.allow_undelegation as u8],

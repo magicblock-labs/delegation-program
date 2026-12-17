@@ -6,10 +6,7 @@ use dpi::{
         register_verifier, resolve_dispute, update_delegation_cluster,
         update_verifier_registry, write_buffer,
     },
-    legacy::pda::{
-        delegation_metadata_pda_from_delegated_account,
-        delegation_record_pda_from_delegated_account, fees_vault_pda,
-    },
+    legacy::pda::fees_vault_pda,
     pda::{
         challenge_pda, operator_bond_pda, payload_buffer_pda,
         pending_commitment_pda,
@@ -51,10 +48,10 @@ use wheels::layout::Decodable;
 mod fixtures;
 
 use crate::fixtures::{
+    add_fraud_proof_delegation,
     cluster::{
         challenge_cluster_args, initialize_delegation_cluster_with_identity,
     },
-    create_delegation_metadata_data, create_delegation_record_data,
 };
 
 const CHALLENGE_STAKE: u64 = 10_000;
@@ -426,43 +423,14 @@ async fn setup_resolve_dispute_env() -> ResolveDisputeEnv {
     add_lamport_account(&mut program_test, challenger.pubkey());
     add_protocol_fee_vault(&mut program_test);
 
-    program_test.add_account(
+    add_fraud_proof_delegation(
+        &mut program_test,
         delegated_account,
-        Account {
-            lamports: record_lamports,
-            data: vec![1, 2],
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        delegation_record_pda_from_delegated_account(&delegated_account),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: create_delegation_record_data(
-                delegation_cluster,
-                committed_owner,
-                Some(record_lamports),
-            ),
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
-    );
-    program_test.add_account(
-        delegation_metadata_pda_from_delegated_account(&delegated_account),
-        Account {
-            lamports: LAMPORTS_PER_SOL,
-            data: create_delegation_metadata_data(
-                authority.pubkey(),
-                &[],
-                false,
-            ),
-            owner: dpi::ID,
-            executable: false,
-            rent_epoch: 0,
-        },
+        delegation_cluster,
+        committed_owner,
+        vec![1, 2],
+        record_lamports,
+        false,
     );
 
     let mut context = program_test.start_with_context().await;

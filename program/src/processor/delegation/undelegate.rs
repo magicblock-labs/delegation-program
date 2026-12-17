@@ -2,8 +2,8 @@ use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
     pda::{DELEGATION_STATE_SEED, PAYLOAD_BUFFER_SEED},
-    DelegationCluster, DelegationState, PayloadBuffer, SurplusVault,
-    UndelegateArgs, UndelegationRequester,
+    DelegationCluster, DelegationState, FraudProofDelegationState,
+    PayloadBuffer, SurplusVault, UndelegateArgs, UndelegationRequester,
 };
 use pinocchio::{
     address::{address_eq, Address, PDA_MARKER},
@@ -23,10 +23,8 @@ use crate::{
 
 /// Return a delegated account to its original owner.
 ///
-/// This instruction serves both cluster modes: Direct or FraudProof. Direct
-/// undelegation settles the requested lamport balance from the cluster surplus
-/// vault. FraudProof finalization has already settled the selected balance, so
-/// that mode skips the settlement step here.
+/// Direct clusters settle the balance supplied by the current validator. Challenge
+/// clusters settle the balance selected by fraud-proof finalization.
 ///
 /// Ordinary-size accounts reuse `DelegationState` as the temporary byte buffer
 /// passed to the owner callback. If the account exceeds Solana's one-instruction
@@ -98,7 +96,7 @@ pub fn process_undelegate(
         _ => return Err(ProgramError::InvalidInstructionData),
     };
 
-    let (state_bump, rent_reserve_lamports, direct_cluster) = {
+    let (state_bump, rent_reserve_lamports, settlement_lamports) = {
         // SAFETY: No account-data reference is alive yet. The canonical state
         // address authenticated below makes it distinct from the delegated
         // account, and its stored cluster binding makes it distinct from the
@@ -138,7 +136,11 @@ pub fn process_undelegate(
         // SAFETY: The authenticated PDA's fixed namespace proves the account
         // type and delegated-account binding. Delegate initializes the complete
         // fixed layout, and later instructions preserve it.
-        let state = unsafe { DelegationState::decode_unchecked(state_data) };
+        let state = unsafe {
+            DelegationState::decode_unchecked(
+                &state_data[..DelegationState::DATA_LEN],
+            )
+        };
         require_eq_keys!(
             @no_key_logs;
             state.delegation_cluster(),
@@ -197,7 +199,17 @@ pub fn process_undelegate(
         (
             state_bump,
             state.rent_reserve_lamports(),
-            cluster.challenge_config().is_none(),
+            if cluster.challenge_config().is_none() {
+                Some(args.settlement_lamports())
+            } else if state_data.len() == DelegationState::DATA_LEN {
+                // Pre-vault Challenge delegations already hold their entire balance.
+                None
+            } else {
+                Some(
+                    FraudProofDelegationState::decode(state_data)?
+                        .finalized_lamports(),
+                )
+            },
         )
     };
 
@@ -207,11 +219,11 @@ pub fn process_undelegate(
         DlpError::InvalidDelegatedState
     );
 
-    if direct_cluster {
+    if let Some(settlement_lamports) = settlement_lamports {
         settle_exit_lamports(
             delegated_account,
             surplus_vault,
-            args.settlement_lamports(),
+            settlement_lamports,
             rent_reserve_lamports,
         )?;
     }

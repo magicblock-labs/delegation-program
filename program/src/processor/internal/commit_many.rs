@@ -180,7 +180,7 @@ unsafe fn apply_commit_many_entry<Update: CommitManyStateUpdate>(
     //
     // - state discriminator and serialized delegated-account binding: the
     //   canonical state PDA proves both.
-    require_ge!(
+    require_eq!(
         state_data.len(),
         DelegationState::DATA_LEN,
         ProgramError::InvalidAccountData

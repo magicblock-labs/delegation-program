@@ -24,7 +24,7 @@ use solana_sdk::{
     transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
-use wheels::layout::{Decodable, Encodable};
+use wheels::layout::Encodable;
 
 const INITIAL_DATA: &[u8] = b"initial account data...........";
 const FULL_DATA: &[u8] = b"complete committed account data";

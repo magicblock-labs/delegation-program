@@ -13,6 +13,76 @@ use solana_program::{
 use solana_sdk::{pubkey, signature::Keypair};
 use solana_sdk_ids::system_program;
 
+/// Seeds the account, state, and pooled lamports of a v2 Challenge delegation.
+#[allow(dead_code)]
+pub fn add_fraud_proof_delegation(
+    test: &mut solana_program_test::ProgramTest,
+    account: Pubkey,
+    cluster: Pubkey,
+    owner: Pubkey,
+    data: Vec<u8>,
+    opening_lamports: u64,
+    undelegating: bool,
+) {
+    use solana_sdk::account::Account;
+    use wheels::layout::Encodable;
+
+    let (state_address, bump) = dpi::delegation_state_pda_with_bump(&account);
+    let rent = Rent::default();
+    let reserve = rent.minimum_balance(data.len());
+    let state = dpi::FraudProofDelegationState {
+        state: dpi::DelegationState {
+            discriminator: dpi::DelegationState::DISCRIMINATOR,
+            bump,
+            delegated_account: account,
+            delegation_cluster: cluster,
+            original_owner: owner,
+            rent_payer: owner,
+            delegation_slot: 0,
+            delegated_lamports: opening_lamports,
+            rent_reserve_lamports: reserve,
+            last_commit_seq: 0,
+            undelegation_requester: if undelegating {
+                dpi::UndelegationRequester::Validator.value()
+            } else {
+                dpi::UndelegationRequester::None.value()
+            },
+            resize_args: None,
+        },
+        finalized_lamports: opening_lamports,
+    };
+    test.add_account(
+        account,
+        Account {
+            lamports: reserve,
+            data,
+            owner: dpi::ID,
+            ..Account::default()
+        },
+    );
+    test.add_account(
+        state_address,
+        Account {
+            lamports: rent
+                .minimum_balance(dpi::FraudProofDelegationState::DATA_LEN),
+            data: state.encode().unwrap(),
+            owner: dpi::ID,
+            ..Account::default()
+        },
+    );
+    // InitDelegationCluster allocates and assigns this prefunded vault.
+    test.add_account(
+        dpi::surplus_vault_pda(&cluster),
+        Account {
+            lamports: rent.minimum_balance(dpi::SurplusVault::DATA_LEN)
+                + opening_lamports
+                - reserve,
+            owner: system_program::id(),
+            ..Account::default()
+        },
+    );
+}
+
 // Constants for default values
 const DEFAULT_DELEGATION_SLOT: u64 = 0;
 const DEFAULT_COMMIT_FREQUENCY_MS: u64 = 0;

@@ -7,8 +7,8 @@ use wheels::layout::Encodable;
 
 use crate::{
     pda::{
-        legacy_delegation_metadata_pda, legacy_delegation_record_pda,
-        operator_bond_pda, pending_commitment_pda, verifier_registry_pda,
+        delegation_state_pda, operator_bond_pda, pending_commitment_pda,
+        verifier_registry_pda,
     },
     ProposeCommitmentArgs,
 };
@@ -35,14 +35,7 @@ pub fn propose_commitment(
             ),
             AccountMeta::new(payload_buffer, false),
             AccountMeta::new_readonly(account, false),
-            AccountMeta::new_readonly(
-                legacy_delegation_record_pda(&account),
-                false,
-            ),
-            AccountMeta::new_readonly(
-                legacy_delegation_metadata_pda(&account),
-                false,
-            ),
+            AccountMeta::new_readonly(delegation_state_pda(&account), false),
             AccountMeta::new_readonly(delegation_cluster, false),
             AccountMeta::new(verifier_registry_pda(&delegation_cluster), false),
             AccountMeta::new_readonly(system_program::id(), false),
