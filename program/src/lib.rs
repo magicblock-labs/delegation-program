@@ -68,18 +68,18 @@ pub fn fast_process_instruction(
 
     // return: 55 CU
 
-    if tag == dpi::Instruction::CommitFinalize as u8 {
+    if tag == dpi::Instruction::CommitInline as u8 {
         // return: 75 CU
 
         //if data.len() < 100000 {
         //    return Some(Ok(()));
         //}
-        return Some(processor::process_commit_finalize(
+        return Some(processor::process_commit_inline(
             accounts,
             instruction_data,
         ));
-    } else if tag == dpi::Instruction::CommitFinalizeFromBuffer as u8 {
-        return Some(processor::process_commit_finalize_from_buffer(
+    } else if tag == dpi::Instruction::CommitStaged as u8 {
+        return Some(processor::process_commit_staged(
             accounts,
             instruction_data,
         ));

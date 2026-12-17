@@ -2,7 +2,7 @@ use wheels::fixed_offset_layout;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[fixed_offset_layout(buffer_offset = any)]
-pub struct CommitFinalizeFromBufferArgs {
+pub struct CommitStagedArgs {
     /// Next commit sequence number for this delegated account and its StateBuffer.
     pub commit_seq: u32,
 

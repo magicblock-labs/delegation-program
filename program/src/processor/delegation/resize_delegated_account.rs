@@ -33,8 +33,9 @@ use crate::{
 ///
 /// # Guarantees
 ///
-/// The stored resize arguments remain until the matching `CommitFinalize*`
-/// succeeds. Together, `ResizeDelegatedAccount`, `CommitFinalize*`, and
+/// The stored resize arguments remain until the matching
+/// `CommitInline` or `CommitStaged` succeeds. Together,
+/// `ResizeDelegatedAccount`, the Direct commit instructions, and
 /// `Undelegate` guarantee that:
 ///
 /// - later resize calls cannot replace the stored sequence or target;
@@ -50,7 +51,8 @@ use crate::{
 /// # Design goal: preserve commit parallelism
 ///
 /// Resizing may move rent through the cluster's shared SurplusVault. Performing
-/// that work inside `CommitFinalize*` would force otherwise independent commits
+/// that work inside either Direct commit instruction would force otherwise
+/// independent commits
 /// to run one at a time because they would write to the same account. Keeping
 /// it in this separate instruction lets normal commits avoid writable
 /// cluster-wide accounts, so different delegated accounts in the same cluster

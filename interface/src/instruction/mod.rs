@@ -37,9 +37,9 @@ pub enum Instruction {
     /// instruction data.
     DelegateInline = 112,
     /// Applies prepared inline state through the parallel Direct-cluster hot path.
-    CommitFinalize = 113,
+    CommitInline = 113,
     /// Applies a prepared StateBuffer through the parallel Direct-cluster hot path.
-    CommitFinalizeFromBuffer = 114,
+    CommitStaged = 114,
     /// Handles resize and rent changes outside the parallel commit hot path.
     ResizeDelegatedAccount = 115,
     /// Returns a Direct or fraud-proof delegated account to its original owner.
@@ -48,6 +48,10 @@ pub enum Instruction {
     CloseStateBuffer = 117,
     /// Delegates accounts using payload bytes staged in a source account.
     DelegateStaged = 118,
+    /// Reserved for applying multiple inline account-state updates.
+    CommitManyInline = 119,
+    /// Reserved for applying multiple staged account-state updates.
+    CommitManyStaged = 120,
 }
 
 impl Instruction {

@@ -24,8 +24,8 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
     let accounts = core::slice::from_raw_parts(accounts.as_ptr() as _, count);
 
     if let Some((&tag, instruction_data)) = data.split_first() {
-        if tag == Instruction::CommitFinalize as u8 {
-            return match processor::process_commit_finalize(
+        if tag == Instruction::CommitInline as u8 {
+            return match processor::process_commit_inline(
                 accounts,
                 instruction_data,
             ) {
@@ -34,8 +34,8 @@ pub unsafe extern "C" fn entrypoint(input: *mut u8) -> u64 {
             };
         }
 
-        if tag == Instruction::CommitFinalizeFromBuffer as u8 {
-            return match processor::process_commit_finalize_from_buffer(
+        if tag == Instruction::CommitStaged as u8 {
+            return match processor::process_commit_staged(
                 accounts,
                 instruction_data,
             ) {

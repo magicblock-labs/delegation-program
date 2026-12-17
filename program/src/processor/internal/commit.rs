@@ -50,24 +50,24 @@ impl CommitStateUpdate for DiffUpdate<'_> {
     }
 }
 
-pub(crate) struct CommitFinalizeInput<Update> {
+pub(crate) struct CommitInput<Update> {
     pub(crate) commit_seq: u32,
     pub(crate) allow_undelegation: bool,
     pub(crate) state_update: Update,
 }
 
-/// Applies CommitFinalize without runtime borrow tracking for DelegationState.
+/// Applies a commit without runtime borrow tracking for DelegationState.
 ///
 /// # Safety
 ///
 /// No other reference to the state account's data may overlap this call.
 #[inline(always)]
-pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
+pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
     current_validator: &AccountView,
     delegated_account: &AccountView,
     delegation_state: &AccountView,
     delegation_cluster: &AccountView,
-    input: CommitFinalizeInput<Update>,
+    input: CommitInput<Update>,
 ) -> ProgramResult {
     require_signer!(current_validator);
     // SAFETY: this function's caller guarantees exclusive state-data access.
@@ -216,7 +216,8 @@ pub(crate) unsafe fn apply_commit_finalize<Update: CommitStateUpdate>(
     }
     // CHECKPOINT: Parallel finalization across different delegated accounts is
     // a core design goal. Do not move resizing, rent movement, or any other
-    // cluster-wide write into CommitFinalize*. ResizeDelegatedAccount owns those
+    // cluster-wide write into the commit instructions.
+    // ResizeDelegatedAccount owns those
     // mutations so this hot path needs only account-local writes and a read-only
     // DelegationCluster.
     require_eq!(

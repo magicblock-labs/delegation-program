@@ -2,12 +2,12 @@ use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
     diff::compute_diff,
-    instruction::commit_finalize,
+    instruction::commit_inline,
     pda::{
         delegation_cluster_pda, delegation_state_pda, surplus_vault_pda,
         SURPLUS_VAULT_SEED,
     },
-    CommitFinalizeArgs, CommitPayloadKind, DelegationCluster, DelegationState,
+    CommitInlineArgs, CommitPayloadKind, DelegationCluster, DelegationState,
     SurplusVault, UndelegationRequester,
 };
 use solana_program::{
@@ -30,7 +30,7 @@ const INITIAL_DATA: &[u8] = b"initial account data...........";
 const FULL_DATA: &[u8] = b"complete committed account data";
 const INITIAL_LAMPORTS: u64 = LAMPORTS_PER_SOL;
 
-struct CommitFinalizeTestContext {
+struct CommitInlineTestContext {
     banks: BanksClient,
     payer: Keypair,
     current_validator: Keypair,
@@ -41,14 +41,14 @@ struct CommitFinalizeTestContext {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_applies_full_data_and_diff() {
+async fn test_commit_inline_applies_full_data_and_diff() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
 
     submit_commit(
         &context,
         &context.current_validator,
-        CommitFinalizeArgs {
+        CommitInlineArgs {
             commit_seq: 1,
             allow_undelegation: false,
             payload_kind: CommitPayloadKind::FullData.value(),
@@ -90,7 +90,7 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
     submit_commit(
         &context,
         &context.current_validator,
-        CommitFinalizeArgs {
+        CommitInlineArgs {
             commit_seq: 2,
             allow_undelegation: true,
             payload_kind: CommitPayloadKind::Diff.value(),
@@ -128,15 +128,15 @@ async fn test_commit_finalize_applies_full_data_and_diff() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_steady_state_perf() {
+async fn test_commit_inline_steady_state_perf() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
     let committed_data = vec![1; INITIAL_DATA.len()];
-    let instruction = commit_finalize(
+    let instruction = commit_inline(
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
-        CommitFinalizeArgs {
+        CommitInlineArgs {
             commit_seq: 1,
             allow_undelegation: false,
             payload_kind: CommitPayloadKind::FullData.value(),
@@ -172,10 +172,10 @@ async fn test_commit_finalize_steady_state_perf() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_rejects_cluster_not_bound_to_state() {
+async fn test_commit_inline_rejects_cluster_not_bound_to_state() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
-    let mut instruction = commit_finalize(
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
+    let mut instruction = commit_inline(
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
@@ -215,10 +215,10 @@ async fn test_commit_finalize_rejects_cluster_not_bound_to_state() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_rejects_noncanonical_state_with_valid_bindings() {
+async fn test_commit_inline_rejects_noncanonical_state_with_valid_bindings() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
-    let mut instruction = commit_finalize(
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
+    let mut instruction = commit_inline(
         context.current_validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
@@ -258,9 +258,9 @@ async fn test_commit_finalize_rejects_noncanonical_state_with_valid_bindings() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_rejects_out_of_order_commit() {
+async fn test_commit_inline_rejects_out_of_order_commit() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
     let result =
         submit_commit(&context, &context.current_validator, full_data_args(2))
             .await;
@@ -272,13 +272,13 @@ async fn test_commit_finalize_rejects_out_of_order_commit() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_requires_rent_to_be_prepared_before_growth() {
+async fn test_commit_inline_requires_rent_to_be_prepared_before_growth() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
     let result = submit_commit(
         &context,
         &context.current_validator,
-        CommitFinalizeArgs {
+        CommitInlineArgs {
             commit_seq: 1,
             allow_undelegation: false,
             payload_kind: CommitPayloadKind::FullData.value(),
@@ -294,13 +294,13 @@ async fn test_commit_finalize_requires_rent_to_be_prepared_before_growth() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_requires_size_to_be_prepared_before_shrink() {
+async fn test_commit_inline_requires_size_to_be_prepared_before_shrink() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
     let result = submit_commit(
         &context,
         &context.current_validator,
-        CommitFinalizeArgs {
+        CommitInlineArgs {
             commit_seq: 1,
             allow_undelegation: false,
             payload_kind: CommitPayloadKind::FullData.value(),
@@ -316,9 +316,9 @@ async fn test_commit_finalize_requires_size_to_be_prepared_before_shrink() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_rejects_challenge_cluster() {
+async fn test_commit_inline_rejects_challenge_cluster() {
     let context =
-        setup_commit_finalize_test(true, UndelegationRequester::None).await;
+        setup_commit_inline_test(true, UndelegationRequester::None).await;
 
     assert!(submit_commit(
         &context,
@@ -330,9 +330,9 @@ async fn test_commit_finalize_rejects_challenge_cluster() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_rejects_wrong_validator() {
+async fn test_commit_inline_rejects_wrong_validator() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::None).await;
+        setup_commit_inline_test(false, UndelegationRequester::None).await;
 
     assert_custom_error(
         submit_commit(&context, &context.payer, full_data_args(1))
@@ -343,9 +343,9 @@ async fn test_commit_finalize_rejects_wrong_validator() {
 }
 
 #[tokio::test]
-async fn test_commit_finalize_requires_owner_undelegation_to_be_allowed() {
+async fn test_commit_inline_requires_owner_undelegation_to_be_allowed() {
     let context =
-        setup_commit_finalize_test(false, UndelegationRequester::OwnerProgram)
+        setup_commit_inline_test(false, UndelegationRequester::OwnerProgram)
             .await;
 
     assert_custom_error(
@@ -356,8 +356,8 @@ async fn test_commit_finalize_requires_owner_undelegation_to_be_allowed() {
     );
 }
 
-fn full_data_args(commit_seq: u32) -> CommitFinalizeArgs {
-    CommitFinalizeArgs {
+fn full_data_args(commit_seq: u32) -> CommitInlineArgs {
+    CommitInlineArgs {
         commit_seq,
         allow_undelegation: false,
         payload_kind: CommitPayloadKind::FullData.value(),
@@ -366,11 +366,11 @@ fn full_data_args(commit_seq: u32) -> CommitFinalizeArgs {
 }
 
 async fn submit_commit(
-    context: &CommitFinalizeTestContext,
+    context: &CommitInlineTestContext,
     validator: &Keypair,
-    args: CommitFinalizeArgs,
+    args: CommitInlineArgs,
 ) -> Result<(), BanksClientError> {
-    let instruction = commit_finalize(
+    let instruction = commit_inline(
         validator.pubkey(),
         context.delegation_cluster,
         context.delegated_account,
@@ -387,10 +387,10 @@ async fn submit_commit(
     context.banks.process_transaction(tx).await
 }
 
-async fn setup_commit_finalize_test(
+async fn setup_commit_inline_test(
     challenge_enabled: bool,
     undelegation_requester: UndelegationRequester,
-) -> CommitFinalizeTestContext {
+) -> CommitInlineTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
     program_test.add_program("delegation_program", dpi::ID, None);
@@ -534,7 +534,7 @@ async fn setup_commit_finalize_test(
     );
 
     let (banks, payer, _) = program_test.start().await;
-    CommitFinalizeTestContext {
+    CommitInlineTestContext {
         banks,
         payer,
         current_validator,

@@ -32,7 +32,7 @@ use crate::{
 /// use it:
 ///
 /// - Direct flow: the validator uploads payload bytes for
-///   `CommitFinalizeFromBuffer` and large-account undelegation.
+///   `CommitStaged` and large-account undelegation.
 /// - Fraud-proof operator flow: the current validator/operator uploads and
 ///   finalizes its state before `ProposeCommitment`.
 /// - Fraud-proof challenger flow: the challenger uploads its state after

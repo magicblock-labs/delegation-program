@@ -2,7 +2,7 @@ use wheels::variable_offset_layout;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[variable_offset_layout(buffer_offset = any)]
-pub struct CommitFinalizeArgs {
+pub struct CommitInlineArgs {
     /// Next commit sequence number for this delegated account.
     pub commit_seq: u32,
 

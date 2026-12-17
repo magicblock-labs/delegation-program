@@ -1,10 +1,10 @@
 use delegation_program_interface as dpi;
-use dpi::{CommitFinalizeFromBufferArgs, CommitPayloadKind, StateBuffer};
+use dpi::{CommitPayloadKind, CommitStagedArgs, StateBuffer};
 use pinocchio::{error::ProgramError, AccountView, ProgramResult};
 use wheels::{require, require_n_accounts};
 
 use crate::processor::internal::{
-    apply_commit_finalize, CommitFinalizeInput, DiffUpdate, FullDataUpdate,
+    apply_commit, CommitInput, DiffUpdate, FullDataUpdate,
 };
 
 /// Commit and apply one finalized StateBuffer for a Direct cluster.
@@ -21,7 +21,7 @@ use crate::processor::internal::{
 /// 3: `[]`                 finalized StateBuffer PDA
 /// 4: `[]`                 DelegationCluster PDA
 #[inline(always)]
-pub fn process_commit_finalize_from_buffer(
+pub fn process_commit_staged(
     accounts: &[AccountView],
     data: &[u8],
 ) -> ProgramResult {
@@ -34,17 +34,17 @@ pub fn process_commit_finalize_from_buffer(
     ] = require_n_accounts!(accounts, 5);
 
     require!(
-        data.len() == CommitFinalizeFromBufferArgs::DATA_LEN,
+        data.len() == CommitStagedArgs::DATA_LEN,
         ProgramError::InvalidInstructionData
     );
     // SAFETY: The exact-length check covers this entirely fixed-size layout.
-    let args = unsafe { CommitFinalizeFromBufferArgs::decode_unchecked(data) };
+    let args = unsafe { CommitStagedArgs::decode_unchecked(data) };
     let commit_seq = args.commit_seq();
     let allow_undelegation = args.allow_undelegation();
     let payload_kind = args.payload_kind();
 
     // CHECKPOINT: The assigned validator can submit arbitrary bytes through
-    // ordinary CommitFinalize, so allowing it to choose bytes from another
+    // ordinary CommitInline, so allowing it to choose bytes from another
     // account grants no additional authority. We retain the finalized-state
     // check because it cheaply catches incomplete uploads made through
     // WriteStateBuffer. The following costly StateBuffer checks are
@@ -86,15 +86,15 @@ pub fn process_commit_finalize_from_buffer(
     let payload = state_buffer_payload(state_buffer_data)?;
 
     // SAFETY: The pointer checks above establish the non-aliasing required by
-    // `apply_commit_finalize` while `payload` remains alive.
+    // `apply_commit` while `payload` remains alive.
     match payload_kind {
         value if value == CommitPayloadKind::FullData.value() => unsafe {
-            apply_commit_finalize(
+            apply_commit(
                 current_validator,
                 delegated_account,
                 delegation_state,
                 delegation_cluster,
-                CommitFinalizeInput {
+                CommitInput {
                     commit_seq,
                     allow_undelegation,
                     state_update: FullDataUpdate(payload),
@@ -102,12 +102,12 @@ pub fn process_commit_finalize_from_buffer(
             )
         },
         value if value == CommitPayloadKind::Diff.value() => unsafe {
-            apply_commit_finalize(
+            apply_commit(
                 current_validator,
                 delegated_account,
                 delegation_state,
                 delegation_cluster,
-                CommitFinalizeInput {
+                CommitInput {
                     commit_seq,
                     allow_undelegation,
                     state_update: DiffUpdate(dpi::diff::DiffSet::try_new(

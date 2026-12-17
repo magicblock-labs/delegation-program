@@ -12,7 +12,7 @@ use crate::{pda::state_buffer_pda, WriteStateBufferArgs};
 /// `WriteStateBuffer` is shared by Direct and fraud-proof flows. The expected
 /// authority depends on how the buffer will be consumed:
 ///
-/// - a Direct-cluster validator stages bytes for `CommitFinalizeFromBuffer` or
+/// - a Direct-cluster validator stages bytes for `CommitStaged` or
 ///   buffered undelegation;
 /// - the current validator, acting as the operator, stages its state before
 ///   `ProposeCommitment`;
