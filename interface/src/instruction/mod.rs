@@ -58,6 +58,8 @@ pub enum Instruction {
     RequestStakeWithdrawal = 122,
     /// Claims eligible stake after the actor's exit delay.
     WithdrawStake = 123,
+    /// Ends an unrevealed challenge after its deadline.
+    MarkChallengerRevealTimeout = 124,
 }
 
 impl Instruction {

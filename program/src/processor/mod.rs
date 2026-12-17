@@ -74,5 +74,8 @@ pub fn process_instruction(
             process_request_stake_withdrawal(accounts, data)
         }
         Instruction::WithdrawStake => process_withdraw_stake(accounts, data),
+        Instruction::MarkChallengerRevealTimeout => {
+            process_mark_challenger_reveal_timeout(accounts, data)
+        }
     }
 }
