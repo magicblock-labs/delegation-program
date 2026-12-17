@@ -6,10 +6,10 @@ use dpi::{
         write_buffer,
     },
     pda::{delegation_state_pda, payload_buffer_pda, pending_commitment_pda},
-    DelegationState, FraudProofDelegationState, PendingCommitment,
-    ProposeCommitmentArgs, RegisterOperatorArgs, RegisterVerifierArgs,
-    UndelegationRequester, UpdateVerifierRegistryArgs, VerifierRegistryAction,
-    WriteBufferArgs, PENDING_COMMITMENT_STATUS_FINALIZED,
+    DelegationState, PendingCommitment, ProposeCommitmentArgs,
+    RegisterOperatorArgs, RegisterVerifierArgs, UndelegationRequester,
+    UpdateVerifierRegistryArgs, VerifierRegistryAction, WriteBufferArgs,
+    PENDING_COMMITMENT_STATUS_FINALIZED,
 };
 use solana_program::{native_token::LAMPORTS_PER_SOL, rent::Rent};
 use solana_program_test::{
@@ -63,10 +63,10 @@ async fn test_finalize_commitment() {
     let reserve = Rent::default().minimum_balance(env.final_state_data.len());
     assert_eq!(delegated_account.lamports, reserve);
     let data = read_delegation_state(&mut env).await.data;
-    let state = FraudProofDelegationState::decode(&data).unwrap();
-    assert_eq!(state.state().rent_reserve_lamports(), reserve);
-    assert_eq!(state.finalized_lamports(), env.committed_lamports);
-    assert_eq!(state.state().last_commit_seq(), env.commit_seq);
+    let state = DelegationState::decode(&data).unwrap();
+    assert_eq!(state.rent_reserve_lamports(), reserve);
+    assert_eq!(state.finalized_lamports(), Some(env.committed_lamports));
+    assert_eq!(state.last_commit_seq(), env.commit_seq);
 }
 
 #[tokio::test]
@@ -183,12 +183,10 @@ async fn test_finalize_commitment_lamport_increase() {
         Rent::default().minimum_balance(env.final_state_data.len())
     );
     assert_eq!(
-        FraudProofDelegationState::decode(
-            &read_delegation_state(&mut env).await.data
-        )
-        .unwrap()
-        .finalized_lamports(),
-        env.committed_lamports
+        DelegationState::decode(&read_delegation_state(&mut env).await.data)
+            .unwrap()
+            .finalized_lamports(),
+        Some(env.committed_lamports)
     );
 }
 
@@ -217,12 +215,10 @@ async fn test_finalize_commitment_lamport_decrease() {
         Rent::default().minimum_balance(env.final_state_data.len())
     );
     assert_eq!(
-        FraudProofDelegationState::decode(
-            &read_delegation_state(&mut env).await.data
-        )
-        .unwrap()
-        .finalized_lamports(),
-        env.committed_lamports
+        DelegationState::decode(&read_delegation_state(&mut env).await.data)
+            .unwrap()
+            .finalized_lamports(),
+        Some(env.committed_lamports)
     );
 }
 

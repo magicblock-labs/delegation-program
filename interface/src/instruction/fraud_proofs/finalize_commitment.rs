@@ -2,7 +2,6 @@ use solana_program::{
     instruction::{AccountMeta, Instruction},
     pubkey::Pubkey,
 };
-use solana_sdk_ids::system_program;
 
 use crate::pda::{
     challenge_pda, delegation_state_pda, pending_commitment_pda,
@@ -56,14 +55,13 @@ fn finalize_commitment_with_state_authority(
     challenge: Option<Pubkey>,
 ) -> Instruction {
     let mut accounts = vec![
-        AccountMeta::new(state_authority, true),
+        AccountMeta::new_readonly(state_authority, true),
         AccountMeta::new(pending_commitment_pda(&account, commit_seq), false),
         AccountMeta::new(account, false),
         AccountMeta::new(delegation_state_pda(&account), false),
         AccountMeta::new(payload_buffer, false),
         AccountMeta::new_readonly(delegation_cluster, false),
         AccountMeta::new(surplus_vault_pda(&delegation_cluster), false),
-        AccountMeta::new_readonly(system_program::id(), false),
     ];
     if let Some(challenge) = challenge {
         accounts.push(AccountMeta::new_readonly(challenge, false));

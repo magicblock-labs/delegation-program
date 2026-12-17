@@ -30,26 +30,24 @@ pub fn add_fraud_proof_delegation(
     let (state_address, bump) = dpi::delegation_state_pda_with_bump(&account);
     let rent = Rent::default();
     let reserve = rent.minimum_balance(data.len());
-    let state = dpi::FraudProofDelegationState {
-        state: dpi::DelegationState {
-            discriminator: dpi::DelegationState::DISCRIMINATOR,
-            bump,
-            delegated_account: account,
-            delegation_cluster: cluster,
-            original_owner: owner,
-            rent_payer: owner,
-            delegation_slot: 0,
-            delegated_lamports: opening_lamports,
-            rent_reserve_lamports: reserve,
-            last_commit_seq: 0,
-            undelegation_requester: if undelegating {
-                dpi::UndelegationRequester::Validator.value()
-            } else {
-                dpi::UndelegationRequester::None.value()
-            },
-            resize_args: None,
+    let state = dpi::DelegationState {
+        discriminator: dpi::DelegationState::DISCRIMINATOR,
+        bump,
+        delegated_account: account,
+        delegation_cluster: cluster,
+        original_owner: owner,
+        rent_payer: owner,
+        delegation_slot: 0,
+        delegated_lamports: opening_lamports,
+        rent_reserve_lamports: reserve,
+        last_commit_seq: 0,
+        undelegation_requester: if undelegating {
+            dpi::UndelegationRequester::Validator.value()
+        } else {
+            dpi::UndelegationRequester::None.value()
         },
-        finalized_lamports: opening_lamports,
+        finalized_lamports: undelegating.then_some(opening_lamports),
+        resize_args: None,
     };
     test.add_account(
         account,
@@ -63,8 +61,7 @@ pub fn add_fraud_proof_delegation(
     test.add_account(
         state_address,
         Account {
-            lamports: rent
-                .minimum_balance(dpi::FraudProofDelegationState::DATA_LEN),
+            lamports: rent.minimum_balance(dpi::DelegationState::DATA_LEN),
             data: state.encode().unwrap(),
             owner: dpi::ID,
             ..Account::default()

@@ -23,7 +23,7 @@ use solana_sdk::{
     transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
-use wheels::layout::Encodable;
+use wheels::layout::{Decodable, Encodable};
 
 struct DelegatedEntry {
     account: Pubkey,
@@ -326,6 +326,7 @@ async fn setup_test(entry_count: usize) -> CommitManyTestContext {
                     .minimum_balance(initial_data.len()),
                 last_commit_seq: 0,
                 undelegation_requester: UndelegationRequester::None.value(),
+                finalized_lamports: None,
                 resize_args: None,
             }
             .encode()

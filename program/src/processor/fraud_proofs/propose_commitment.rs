@@ -24,6 +24,7 @@ use wheels::{
 
 use crate::{
     legacy::processor::fast::utils::pda::{create_pda, AccountSpace},
+    processor::internal::validate_fraud_proof_delegation,
     requires::{
         require_initialized_pda, require_owned_pda, require_uninitialized_pda,
         StandardCtx,
@@ -125,7 +126,7 @@ pub fn process_propose_commitment(
     )?;
     drop(payload_buffer_data);
 
-    super::validate_fraud_proof_delegation(
+    validate_fraud_proof_delegation(
         delegation_state,
         delegated_account,
         delegation_cluster,

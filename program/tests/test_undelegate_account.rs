@@ -635,7 +635,7 @@ async fn setup_undelegate_test_with_balances(
         },
     );
 
-    let state = DelegationState {
+    let state_data = DelegationState {
         discriminator: DelegationState::DISCRIMINATOR,
         bump: state_bump,
         delegated_account,
@@ -647,16 +647,10 @@ async fn setup_undelegate_test_with_balances(
         rent_reserve_lamports: account_rent,
         last_commit_seq: 1,
         undelegation_requester: requester.value(),
+        finalized_lamports,
         resize_args: None,
-    };
-    let state_data = match finalized_lamports {
-        Some(finalized_lamports) => dpi::FraudProofDelegationState {
-            state,
-            finalized_lamports,
-        }
-        .encode(),
-        None => state.encode(),
     }
+    .encode()
     .unwrap();
     let state_rent = Rent::default().minimum_balance(state_data.len());
     program_test.add_account(

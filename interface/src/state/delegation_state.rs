@@ -1,5 +1,5 @@
 use solana_address::Address;
-use wheels::{fixed_offset_layout, layout::Decodable, DataLayoutError};
+use wheels::fixed_offset_layout;
 
 use crate::ResizeDelegatedAccountArgs;
 
@@ -36,9 +36,6 @@ pub struct DelegationState {
     /// retains only its rent reserve and the shared vault cannot identify each
     /// account's contribution. The validator therefore reads this immutable
     /// value to initialize or reconstruct the account on the ER.
-    ///
-    /// Direct undelegation receives the final ER balance as `settlement_lamports`.
-    /// Challenge finalization records it separately in `FraudProofDelegationState`.
     pub delegated_lamports: u64,
 
     /// Current minimum rent for the delegated account's data length.
@@ -60,6 +57,10 @@ pub struct DelegationState {
     /// Who requested undelegation, stored as `UndelegationRequester::value()`.
     pub undelegation_requester: u8,
 
+    /// Latest balance accepted by Challenge finalization, paid at undelegation.
+    /// Direct delegations leave this unset and settle the validator-supplied balance.
+    pub finalized_lamports: Option<u64>,
+
     /// Resize operation awaiting its matching commit.
     ///
     /// The first resize step stores these arguments. Later steps carry no
@@ -70,28 +71,6 @@ pub struct DelegationState {
 
 impl DelegationState {
     pub const DISCRIMINATOR: [u8; 8] = *b"v2delst0";
-
-    /// Reads the common state from either cluster's account layout.
-    pub fn decode(
-        data: &[u8],
-    ) -> Result<DelegationStateView<'_>, DataLayoutError> {
-        match data.len() {
-            Self::DATA_LEN => <Self as Decodable>::decode(data),
-            FraudProofDelegationState::DATA_LEN => {
-                Ok(FraudProofDelegationState::decode(data)?.state())
-            }
-            _ => Err(DataLayoutError::InvalidDataLength),
-        }
-    }
-}
-
-/// A Challenge delegation also records the balance selected by finalization.
-/// The common prefix keeps the opening balance available to the validator.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[fixed_offset_layout(buffer_offset = any)]
-pub struct FraudProofDelegationState {
-    pub state: DelegationState,
-    pub finalized_lamports: u64,
 }
 
 /// Identifies who requested that a delegated account be undelegated.

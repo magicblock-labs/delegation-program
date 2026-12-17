@@ -24,7 +24,7 @@ use solana_sdk::{
     transaction::{Transaction, TransactionError},
 };
 use solana_sdk_ids::system_program;
-use wheels::layout::Encodable;
+use wheels::layout::{Decodable, Encodable};
 
 const INITIAL_DATA: &[u8] = b"initial account data...........";
 const FULL_DATA: &[u8] = b"complete committed account data";
@@ -507,6 +507,7 @@ async fn setup_commit_inline_test(
             .minimum_balance(INITIAL_DATA.len()),
         last_commit_seq: 0,
         undelegation_requester: undelegation_requester.value(),
+        finalized_lamports: None,
         resize_args: None,
     }
     .encode()

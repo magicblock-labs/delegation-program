@@ -2,8 +2,8 @@ use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
     pda::{DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED},
-    DelegationCluster, DelegationState, FraudProofDelegationState,
-    UndelegationRequester, DELEGATION_FEE_LAMPORTS,
+    DelegationCluster, DelegationState, UndelegationRequester,
+    DELEGATION_FEE_LAMPORTS,
 };
 use pinocchio::{
     address::{Address, PDA_MARKER},
@@ -24,9 +24,7 @@ use crate::{
         },
         utils::curve::is_on_curve_fast,
     },
-    processor::internal::{
-        delegation_state_header_mut, validate_surplus_vault,
-    },
+    processor::internal::validate_surplus_vault,
     requires::StandardCtx,
 };
 
@@ -94,17 +92,13 @@ pub(crate) fn process_delegate(
         protocol_fee_vault.address(),
         ProgramError::InvalidAccountData
     );
-    let state_len = if delegation_cluster_state.challenge_config().is_some() {
-        FraudProofDelegationState::DATA_LEN
-    } else {
-        DelegationState::DATA_LEN
-    };
     require!(protocol_fee_vault.is_writable(), ProgramError::Immutable);
     validate_surplus_vault(surplus_vault, &delegation_cluster_state, true)?;
     drop(delegation_cluster_data);
 
     let rent = Rent::get()?;
-    let delegation_state_rent = rent.try_minimum_balance(state_len)?;
+    let delegation_state_rent =
+        rent.try_minimum_balance(DelegationState::DATA_LEN)?;
     let delegation_slot = Clock::get()?.slot;
 
     // CHECKPOINT: The following checks are deliberately omitted:
@@ -159,7 +153,7 @@ pub(crate) fn process_delegate(
         create_pda_with_rent_exempt_lamports(
             delegation_state,
             &crate::ID,
-            state_len,
+            DelegationState::DATA_LEN,
             state_creation_lamports,
             &[Signer::from(&[
                 Seed::from(DELEGATION_STATE_SEED),
@@ -187,8 +181,7 @@ pub(crate) fn process_delegate(
             DlpError::InsufficientRent
         );
         let surplus_lamports = delegated_account_lamports - required_rent;
-        let mut state_data = delegation_state.try_borrow_mut()?;
-        let mut state = delegation_state_header_mut(&mut state_data)?;
+        let mut state = DelegationState::decode_mut(delegation_state)?;
         *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
         *state.bump_mut() = delegation_state_bump;
         *state.delegated_account_mut() = *delegated_account.address();
@@ -205,15 +198,8 @@ pub(crate) fn process_delegate(
         state.last_commit_seq_mut().set(0);
         *state.undelegation_requester_mut() =
             UndelegationRequester::None.value();
+        state.finalized_lamports_mut().set(None);
         state.resize_args_mut().set(None)?;
-
-        drop(state);
-        drop(state_data);
-        if state_len == FraudProofDelegationState::DATA_LEN {
-            FraudProofDelegationState::decode_mut(delegation_state)?
-                .finalized_lamports_mut()
-                .set(delegated_account_lamports);
-        }
 
         let Some((account_data, source_tail)) =
             remaining_payload.split_at_checked(delegated_account.data_len())

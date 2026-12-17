@@ -6,8 +6,8 @@ use dpi::{
         PENDING_COMMITMENT_SEED,
     },
     Challenge, ChallengeView, DelegationCluster, DelegationState,
-    FraudProofDelegationState, PayloadBuffer, PendingCommitment,
-    PendingCommitmentView, UndelegationRequester,
+    PayloadBuffer, PendingCommitment, PendingCommitmentView,
+    UndelegationRequester,
     CHALLENGE_OUTCOME_CHALLENGER_CORRECT_OPERATOR_SLASHED,
     CHALLENGE_STATUS_TERMINAL, PENDING_COMMITMENT_STATUS_ACTIVE,
     PENDING_COMMITMENT_STATUS_FINALIZED,
@@ -28,9 +28,8 @@ use wheels::{
 };
 
 use crate::{
-    legacy::processor::fast::utils::{pda::top_up_pda_rent, LamportsOperation},
     processor::{
-        internal::{delegation_state_header_mut, validate_surplus_vault},
+        internal::{validate_fraud_proof_delegation, validate_surplus_vault},
         resize_with_vault_rent,
     },
     requires::{require_initialized_pda, require_owned_pda},
@@ -39,7 +38,7 @@ use crate::{
 /// Finalize one approved account-state commitment.
 ///
 /// Accounts:
-/// 0: `[signer, writable]` selected state authority
+/// 0: `[signer]`          selected state authority
 ///                          (operator for active/operator-correct; challenger
 ///                          for challenger-correct)
 /// 1: `[writable]`         PendingCommitment PDA
@@ -48,8 +47,7 @@ use crate::{
 /// 4: `[writable]`         selected and locked PayloadBuffer PDA
 /// 5: `[]`                 DelegationCluster PDA
 /// 6: `[writable]`         cluster SurplusVault PDA for rent changes
-/// 7: `[]`                 system program for funding pre-vault state upgrades
-/// 8: `[]`                 terminal Challenge PDA for challenger state, optional
+/// 7: `[]`                 terminal Challenge PDA for challenger state, optional
 #[inline(never)]
 pub fn process_finalize_commitment(
     accounts: &[AccountView],
@@ -64,10 +62,9 @@ pub fn process_finalize_commitment(
             payload_buffer,
             delegation_cluster,
             surplus_vault,
-            _system_program,
         ],
         optional_accounts,
-    ) = require_n_accounts_with_optionals!(accounts, 8);
+    ) = require_n_accounts_with_optionals!(accounts, 7);
 
     let challenge = match optional_accounts.len() {
         0 => None,
@@ -184,7 +181,7 @@ pub fn process_finalize_commitment(
         delegation_state.address(),
         ProgramError::InvalidAccountData
     );
-    let (reserve, opening_balance) = super::validate_fraud_proof_delegation(
+    let reserve = validate_fraud_proof_delegation(
         delegation_state,
         delegated_account,
         delegation_cluster,
@@ -213,26 +210,8 @@ pub fn process_finalize_commitment(
         reserve,
         DlpError::InsufficientRent
     );
-    let pre_vault = delegation_state.data_len() == DelegationState::DATA_LEN;
-    let size_changed = raw_state.len() != delegated_account.data_len();
     validate_surplus_vault(surplus_vault, &delegation_cluster_state, true)?;
-    if pre_vault {
-        // Earlier Challenge delegations kept surplus on the base account.
-        // Move it to the vault once when upgrading this state.
-        top_up_pda_rent(
-            state_authority,
-            delegation_state,
-            FraudProofDelegationState::DATA_LEN,
-        )?;
-        delegation_state.resize(FraudProofDelegationState::DATA_LEN)?;
-        // Base-layer deposits made after delegation stay with the account.
-        let surplus = opening_balance
-            .saturating_sub(reserve)
-            .min(delegated_account.lamports() - reserve);
-        delegated_account.lamports_decrement_by(surplus)?;
-        surplus_vault.lamports_increment_by(surplus)?;
-    }
-    let reserve = if size_changed {
+    let reserve = if raw_state.len() != delegated_account.data_len() {
         resize_with_vault_rent(
             delegated_account,
             surplus_vault,
@@ -244,9 +223,11 @@ pub fn process_finalize_commitment(
     };
     require_ge!(selected_state.lamports, reserve, DlpError::InsufficientRent);
     {
-        let mut bytes = delegation_state.try_borrow_mut()?;
-        let mut state = delegation_state_header_mut(&mut bytes)?;
+        let mut state = DelegationState::decode_mut(delegation_state)?;
         state.rent_reserve_lamports_mut().set(reserve);
+        state
+            .finalized_lamports_mut()
+            .set(Some(selected_state.lamports));
         delegated_account
             .try_borrow_mut()?
             .copy_from_slice(raw_state);
@@ -256,9 +237,6 @@ pub fn process_finalize_commitment(
                 UndelegationRequester::Validator.value();
         }
     }
-    FraudProofDelegationState::decode_mut(delegation_state)?
-        .finalized_lamports_mut()
-        .set(selected_state.lamports);
     drop(payload_buffer_data);
 
     drop(delegation_cluster_data);

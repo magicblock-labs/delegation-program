@@ -763,6 +763,7 @@ async fn setup_test(initial_data: &[u8]) -> CommitStagedTestContext {
             .minimum_balance(initial_data.len()),
         last_commit_seq: 0,
         undelegation_requester: UndelegationRequester::None.value(),
+        finalized_lamports: None,
         resize_args: None,
     }
     .encode()
