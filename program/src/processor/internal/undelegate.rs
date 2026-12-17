@@ -23,8 +23,9 @@ pub(crate) fn return_account_to_owner(
     delegation_state_bump: u8,
 ) -> ProgramResult {
     let account_lamports = delegated_account.lamports();
+    let original_len = delegated_account.data_len();
 
-    if delegated_account.is_data_empty() {
+    if original_len == 0 {
         unsafe {
             delegated_account.assign(owner_program.address());
         }
@@ -45,7 +46,7 @@ pub(crate) fn return_account_to_owner(
     if payload_buffer.is_none() {
         // DelegationState is no longer needed after validation, so reuse its
         // PDA as the temporary copy for ordinary-size accounts.
-        delegation_state.resize(delegated_account.data_len())?;
+        delegation_state.resize(original_len)?;
         // SAFETY: The authenticated state PDA is distinct from the delegated
         // account, and no earlier state-data reference remains alive.
         unsafe {
@@ -76,9 +77,7 @@ pub(crate) fn return_account_to_owner(
         source_range[..4].copy_from_slice(
             &(PayloadBuffer::OFFSET_PAYLOAD_BYTES as u32).to_le_bytes(),
         );
-        source_range[4..].copy_from_slice(
-            &(delegated_account.data_len() as u32).to_le_bytes(),
-        );
+        source_range[4..].copy_from_slice(&(original_len as u32).to_le_bytes());
         invoke_signed(
             &InstructionView {
                 program_id: owner_program.address(),
@@ -165,7 +164,7 @@ pub(crate) fn return_account_to_owner(
     let restored = if let Some(payload_buffer) = payload_buffer {
         let data = unsafe { payload_buffer.borrow_unchecked() };
         let payload_end = PayloadBuffer::OFFSET_PAYLOAD_BYTES
-            .checked_add(delegated_account.data_len())
+            .checked_add(original_len)
             .ok_or(dpi::error::DlpError::Overflow)?;
         let payload = data
             .get(PayloadBuffer::OFFSET_PAYLOAD_BYTES..payload_end)

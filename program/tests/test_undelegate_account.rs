@@ -33,6 +33,7 @@ use wheels::layout::Encodable;
 
 const OWNER_PROGRAM_ID: Pubkey =
     solana_sdk::pubkey!("8qbHbw2BbbTHBW1sbeqakYXV7xPC7rULpRvbi3L6jUjL");
+const TRUNCATING_OWNER_ID: Pubkey = Pubkey::new_from_array([3; 32]);
 const ACCOUNT_DATA: &[u8] = b"finalized account state";
 const ACCOUNT_SEED: &[u8] = b"undelegate-account-test";
 const ACCOUNT_LAMPORTS: u64 = LAMPORTS_PER_SOL;
@@ -341,6 +342,26 @@ async fn test_undelegate_uses_finalized_payload_buffer_for_large_account() {
 }
 
 #[tokio::test]
+async fn test_undelegate_rejects_truncated_buffer_restore() {
+    let context = setup_undelegate_test(
+        ACCOUNT_DATA.to_vec(),
+        TRUNCATING_OWNER_ID,
+        UndelegationRequester::Validator,
+        false,
+    )
+    .await;
+    upload_payload_buffer(&context, 1, ACCOUNT_DATA).await;
+
+    let error = submit_undelegate_with_payload_buffer(&context, 1)
+        .await
+        .unwrap_err();
+    assert_custom_error(
+        error,
+        dpi::error::DlpError::InvalidAccountDataAfterCPI,
+    );
+}
+
+#[tokio::test]
 async fn test_undelegate_rejects_large_account_without_payload_buffer() {
     let context = setup_undelegate_test(
         vec![1; pinocchio::account::MAX_PERMITTED_DATA_INCREASE + 1],
@@ -480,11 +501,13 @@ async fn setup_undelegate_test_with_balances(
     program_test.prefer_bpf(true);
     program_test.add_program("delegation_program", dpi::ID, None);
     program_test.prefer_bpf(false);
-    program_test.add_program(
-        "undelegate-account-owner",
-        OWNER_PROGRAM_ID,
-        processor!(owner_program_processor),
-    );
+    for owner_id in [OWNER_PROGRAM_ID, TRUNCATING_OWNER_ID] {
+        program_test.add_program(
+            "undelegate-account-owner",
+            owner_id,
+            processor!(owner_program_processor),
+        );
+    }
 
     let current_validator = Keypair::new();
     let buffer_rent_payer = Keypair::new();
@@ -652,7 +675,7 @@ fn owner_program_processor(
     else {
         return Err(ProgramError::InvalidInstructionData);
     };
-    if program_id != &OWNER_PROGRAM_ID || !matches!(source_range.len(), 0 | 8) {
+    if !matches!(source_range.len(), 0 | 8) {
         return Err(ProgramError::InvalidInstructionData);
     }
 
@@ -698,6 +721,10 @@ fn owner_program_processor(
         return Err(ProgramError::InvalidAccountData);
     }
     delegated_data.copy_from_slice(&buffer_data);
+    if program_id == &TRUNCATING_OWNER_ID {
+        drop(delegated_data);
+        delegated_account.resize(source_len.saturating_sub(1))?;
+    }
     Ok(())
 }
 
