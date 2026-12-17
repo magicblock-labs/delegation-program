@@ -105,8 +105,8 @@ impl PayloadBuffer {
 
     /// Offset where payload bytes begin, after the length and capacity headers.
     pub const OFFSET_PAYLOAD_BYTES: usize = Self::OFFSET_PAYLOAD
-        + Self::PAYLOAD_LEN_WIDTH
-        + Self::PAYLOAD_CAPACITY_WIDTH;
+        + Self::LEN_WIDTH_PAYLOAD
+        + Self::CAPACITY_WIDTH_PAYLOAD;
 
     /// Maximum payload bytes allocated when a PayloadBuffer PDA is created.
     pub const MAX_INITIAL_PAYLOAD_LEN: usize =
