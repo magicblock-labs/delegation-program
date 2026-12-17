@@ -52,6 +52,8 @@ pub enum Instruction {
     CommitManyInline = 119,
     /// Reserved for applying multiple staged account-state updates.
     CommitManyStaged = 120,
+    /// Closes a terminal fraud-proof record and refunds its rent payer.
+    CloseTerminalAccounts = 121,
 }
 
 impl Instruction {

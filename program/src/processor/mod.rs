@@ -67,5 +67,8 @@ pub fn process_instruction(
         Instruction::CommitManyStaged => {
             process_commit_many_staged(accounts, data)
         }
+        Instruction::CloseTerminalAccounts => {
+            process_close_terminal_accounts(accounts, data)
+        }
     }
 }
