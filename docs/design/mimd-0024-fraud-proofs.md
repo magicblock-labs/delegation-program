@@ -603,7 +603,7 @@ Commitment, approval, challenge, resolution, and finalization instructions.
 | Instruction | Expected invoker | Description |
 | --- | --- | --- |
 | `WriteBuffer`<ul><li>ix-data: <code>buffer_id, generation, total_len, offset, chunk</code></li><li>accounts: <strong>payer signer, authority signer, PayloadBuffer, system program</strong></li></ul> | Buffer authority | Creates or reuses a DLP-owned `PayloadBuffer` PDA at `["payload-buffer", authority, buffer_id]`. The same generation can continue or retry an upload. A newer generation resets the active payload while retaining allocated capacity. Stale generations and attempts to start a new generation while locked are rejected. |
-| `CloseBuffer`<ul><li>ix-data: <code>buffer_id, payload_buffer_bump</code></li><li>accounts: <strong>authority signer, PayloadBuffer, stored rent payer</strong></li></ul> | Buffer authority | Closes an unlocked buffer and returns its rent to the payer recorded by the first write. Cleanup is idempotent. A buffer locked by a live fraud-proof account cannot be closed. |
+| `CloseBuffer`<ul><li>ix-data: <code>buffer_id, payload_buffer_bump, expected_generation</code></li><li>accounts: <strong>authority signer, PayloadBuffer, stored rent payer</strong></li></ul> | Buffer authority | Closes an unlocked buffer at the expected generation and returns its rent to the payer recorded by the first write. Cleanup is idempotent. A buffer locked by a live fraud-proof account cannot be closed. |
 | `ProposeCommitment`<ul><li>ix-data: <code>commit_seq, payload_generation, lamports, owner, allow_undelegation, da_pointer_hash, er_slot</code></li><li>accounts: <strong>current validator signer, OperatorBond, PendingCommitment, finalized operator PayloadBuffer, delegated account, DelegationRecord, DelegationMetadata, DelegationCluster, VerifierRegistry, system program</strong></li></ul> | Current validator | Requires `Challenge` mode, verifies the delegation's cluster and current validator, locks the exact operator buffer generation to the new `PendingCommitment`, selects verifiers, and starts the challenge window. `DelegationRecord` and `DelegationMetadata` are temporary v1-layout dependencies until their v2 replacement exists. |
 | `ApproveCommitment`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>verifier signer, VerifierBond, PendingCommitment</strong></li></ul> | Selected verifier | Records approval from the selected verifier. v2 MVP requires exactly one selected verifier, so no verifier index is needed. Duplicate approvals do not increase the count. |
 | `RaiseChallenge`<ul><li>ix-data: <code>state_commitment_hash, challenge_hash, stake_lamports</code></li><li>accounts: <strong>challenger signer, Challenge, PendingCommitment, DelegationCluster, system program</strong></li></ul> | Challenger | Requires the cluster stored by the pending commitment, locks challenger stake, stores the salted `challenge_hash`, and blocks normal finalization until reveal, timeout, or resolution. It does not consume challenger state bytes. |
@@ -694,8 +694,8 @@ duplicate retries remain valid.
 `CloseBuffer` requires the buffer authority to sign and always returns rent to
 the payer recorded by the first write. It can close partial uploads, finalized
 Direct buffers, and fraud-proof buffers after the protocol releases their lock.
-Repeating cleanup after the buffer is already closed succeeds without moving
-lamports again.
+Cleanup succeeds without moving lamports if the buffer is absent or has advanced
+past the expected generation. A close for a future generation of a live buffer fails.
 
 Consuming instructions must check:
 

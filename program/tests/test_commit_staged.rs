@@ -114,6 +114,7 @@ async fn test_commit_staged_applies_large_chunked_payload() {
             context.current_validator.pubkey(),
             context.delegated_account.to_bytes(),
             context.payer.pubkey(),
+            1,
         )
         .unwrap()],
     )

@@ -1,3 +1,5 @@
+use core::cmp::Ordering;
+
 use bytemuck::cast_ref;
 use delegation_program_interface as dpi;
 use dpi::{
@@ -13,7 +15,7 @@ use wheels::{
 
 use crate::requires::is_uninitialized_account;
 
-/// Close an unlocked PayloadBuffer and return its rent to its recorded payer.
+/// Close the expected generation of an unlocked PayloadBuffer and refund its rent.
 ///
 /// The operation is idempotent so validator cleanup can safely retry it after
 /// an uncertain transaction result.
@@ -77,6 +79,11 @@ pub fn process_close_buffer(
         cast_ref(args.buffer_id()),
         ProgramError::InvalidAccountData
     );
+    match state.generation().cmp(&args.expected_generation()) {
+        Ordering::Greater => return Ok(()),
+        Ordering::Less => return Err(ProgramError::InvalidInstructionData),
+        Ordering::Equal => {}
+    }
     require_eq_keys!(
         state.rent_payer(),
         rent_payer.address(),

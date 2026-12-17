@@ -82,6 +82,36 @@ async fn test_close_buffer_returns_rent_and_allows_retry() {
 }
 
 #[tokio::test]
+async fn test_close_buffer_handles_stale_and_future_generations() {
+    let mut context = setup_test().await;
+    write_buffer(&context, true).await.unwrap();
+    let stale_close = close_instruction(&context);
+
+    context.generation += 1;
+    let error = submit_close(&context, close_instruction(&context))
+        .await
+        .unwrap_err();
+    assert_eq!(
+        error.unwrap(),
+        TransactionError::InstructionError(
+            0,
+            InstructionError::InvalidInstructionData
+        )
+    );
+    write_buffer(&context, false).await.unwrap();
+    let buffer = payload_buffer_pda(
+        &context.authority.pubkey(),
+        &context.delegated_account.to_bytes(),
+    );
+    let before = context.banks.get_account(buffer).await.unwrap().unwrap();
+    submit_close(&context, stale_close).await.unwrap();
+    assert_eq!(
+        context.banks.get_account(buffer).await.unwrap(),
+        Some(before)
+    );
+}
+
+#[tokio::test]
 async fn test_close_buffer_closes_partial_upload() {
     let context = setup_test().await;
     write_buffer(&context, false).await.unwrap();
@@ -136,6 +166,7 @@ fn close_instruction(context: &CloseBufferTestContext) -> Instruction {
         context.authority.pubkey(),
         context.delegated_account.to_bytes(),
         context.buffer_payer.pubkey(),
+        context.generation,
     )
     .unwrap()
 }

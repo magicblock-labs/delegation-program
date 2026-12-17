@@ -6,11 +6,13 @@ use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{pda::payload_buffer_pda_with_bump, CloseBufferArgs};
 
-/// Builds an instruction that closes one PayloadBuffer.
+/// Closes the expected generation of a PayloadBuffer. Cleanup succeeds if the
+/// buffer is absent or has advanced. A request ahead of a live buffer fails.
 pub fn close_buffer(
     authority: Pubkey,
     buffer_id: [u8; 32],
     rent_payer: Pubkey,
+    expected_generation: u64,
 ) -> Result<Instruction, DataLayoutError> {
     let (payload_buffer, payload_buffer_bump) =
         payload_buffer_pda_with_bump(&authority, &buffer_id);
@@ -27,6 +29,7 @@ pub fn close_buffer(
             CloseBufferArgs {
                 buffer_id,
                 payload_buffer_bump,
+                expected_generation,
             }
             .encode()?,
         ]

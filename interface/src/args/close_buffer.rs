@@ -8,4 +8,7 @@ pub struct CloseBufferArgs {
 
     /// Canonical PayloadBuffer PDA bump. Set by the instruction builder.
     pub payload_buffer_bump: u8,
+
+    /// Generation the authority intends to close.
+    pub expected_generation: u64,
 }
