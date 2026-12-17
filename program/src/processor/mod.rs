@@ -70,5 +70,8 @@ pub fn process_instruction(
         Instruction::CloseTerminalAccounts => {
             process_close_terminal_accounts(accounts, data)
         }
+        Instruction::RequestStakeWithdrawal => {
+            process_request_stake_withdrawal(accounts, data)
+        }
     }
 }

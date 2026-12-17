@@ -54,6 +54,8 @@ pub enum Instruction {
     CommitManyStaged = 120,
     /// Closes a terminal fraud-proof record and refunds its rent payer.
     CloseTerminalAccounts = 121,
+    /// Marks a Challenge-cluster actor's bond as exiting.
+    RequestStakeWithdrawal = 122,
 }
 
 impl Instruction {
