@@ -2,16 +2,16 @@ use delegation_program_interface as dpi;
 use dpi::{
     instruction::{
         approve_commitment, propose_commitment, register_operator,
-        register_verifier, update_verifier_registry, write_state_buffer,
+        register_verifier, update_verifier_registry, write_buffer,
     },
     legacy::pda::{
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account,
     },
-    pda::pending_commitment_pda,
+    pda::{payload_buffer_pda, pending_commitment_pda},
     PendingCommitment, ProposeCommitmentArgs, RegisterOperatorArgs,
     RegisterVerifierArgs, UpdateVerifierRegistryArgs, VerifierRegistryAction,
-    WriteStateBufferArgs,
+    WriteBufferArgs,
 };
 use solana_program::native_token::LAMPORTS_PER_SOL;
 use solana_program_test::{
@@ -356,8 +356,9 @@ async fn setup_approve_commitment_env(
         &payer,
         &operator,
         delegated_account,
-        WriteStateBufferArgs {
-            commit_seq: propose_commitment_args().commit_seq,
+        WriteBufferArgs {
+            buffer_id: delegated_account.to_bytes(),
+            generation: propose_commitment_args().payload_generation,
             total_len: state_data().len() as u32,
             offset: 0,
             chunk: state_data(),
@@ -459,6 +460,7 @@ async fn register_and_add_verifier(
 fn propose_commitment_args() -> ProposeCommitmentArgs {
     ProposeCommitmentArgs {
         commit_seq: 1,
+        payload_generation: 1,
         lamports: 1_000,
         owner: Pubkey::new_from_array([7; 32]),
         allow_undelegation: false,
@@ -472,15 +474,15 @@ async fn write_state(
     payer: &Keypair,
     operator: &Keypair,
     account: Pubkey,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) {
     let latest_blockhash: Hash = banks.get_latest_blockhash().await.unwrap();
     let blockhash = banks
         .get_new_latest_blockhash(&latest_blockhash)
         .await
         .unwrap();
-    let ix =
-        write_state_buffer(payer.pubkey(), operator.pubkey(), account, args);
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
+    let ix = write_buffer(payer.pubkey(), operator.pubkey(), args);
     let tx = Transaction::new_signed_with_payer(
         &[ix],
         Some(&payer.pubkey()),
@@ -512,6 +514,7 @@ async fn propose(
         operator.pubkey(),
         delegation_cluster,
         delegated_account,
+        payload_buffer_pda(&operator.pubkey(), &delegated_account.to_bytes()),
         args,
     );
     let tx = Transaction::new_signed_with_payer(

@@ -43,9 +43,7 @@ pub fn process_instruction(
         Instruction::ApproveCommitment => {
             process_approve_commitment(accounts, data)
         }
-        Instruction::WriteStateBuffer => {
-            process_write_state_buffer(accounts, data)
-        }
+        Instruction::WriteBuffer => process_write_buffer(accounts, data),
         Instruction::FinalizeCommitment => {
             process_finalize_commitment(accounts, data)
         }
@@ -61,9 +59,7 @@ pub fn process_instruction(
             process_resize_delegated_account(accounts, data)
         }
         Instruction::Undelegate => process_undelegate(accounts, data),
-        Instruction::CloseStateBuffer => {
-            process_close_state_buffer(accounts, data)
-        }
+        Instruction::CloseBuffer => process_close_buffer(accounts, data),
         Instruction::DelegateStaged => process_delegate_staged(accounts, data),
         Instruction::CommitManyInline | Instruction::CommitManyStaged => {
             Err(ProgramError::InvalidInstructionData)

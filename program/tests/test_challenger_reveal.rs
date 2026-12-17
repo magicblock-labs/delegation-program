@@ -3,17 +3,17 @@ use dpi::{
     instruction::{
         challenger_reveal, propose_commitment, raise_challenge,
         register_operator, register_verifier, update_delegation_cluster,
-        update_verifier_registry, write_state_buffer,
+        update_verifier_registry, write_buffer,
     },
     legacy::pda::{
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account, fees_vault_pda,
     },
-    pda::{challenge_pda, pending_commitment_pda, state_buffer_pda},
+    pda::{challenge_pda, payload_buffer_pda, pending_commitment_pda},
     Challenge, ChallengeConfig, ChallengerRevealArgs, PendingCommitment,
     ProposeCommitmentArgs, RaiseChallengeArgs, RegisterOperatorArgs,
     RegisterVerifierArgs, UpdateDelegationClusterArgs,
-    UpdateVerifierRegistryArgs, VerifierRegistryAction, WriteStateBufferArgs,
+    UpdateVerifierRegistryArgs, VerifierRegistryAction, WriteBufferArgs,
     CHALLENGE_OUTCOME_INVALID_REVEAL,
     CHALLENGE_OUTCOME_MATCHING_STATE_CHALLENGER_PENALIZED,
     CHALLENGE_OUTCOME_NONE, CHALLENGE_STATUS_AWAITING_RESOLVER,
@@ -74,7 +74,7 @@ async fn test_challenger_reveal_matching_state_penalizes_and_reopens_commitment(
         data_hash,
     );
     let challenger_data = env.operator_state_data.clone();
-    write_challenger_state_buffer(&mut env, challenger_data)
+    write_challenger_payload_buffer(&mut env, challenger_data)
         .await
         .unwrap();
 
@@ -101,11 +101,10 @@ async fn test_challenger_reveal_matching_state_penalizes_and_reopens_commitment(
     assert_eq!(challenge.challenger_owner, reveal_args.owner);
     assert_eq!(challenge.challenger_data_hash, reveal_args.data_hash);
     assert_eq!(
-        challenge.challenger_state_buffer,
-        state_buffer_pda(
-            &env.delegated_account,
-            env.commit_seq,
-            &env.challenger.pubkey()
+        challenge.challenger_payload_buffer,
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
         )
     );
     assert_eq!(challenge.account_lamports, challenge_rent);
@@ -135,7 +134,7 @@ async fn test_challenger_reveal_mismatch_moves_to_resolver() {
         env.committed_owner,
         account_data_hash(&challenger_data),
     );
-    write_challenger_state_buffer(&mut env, challenger_data)
+    write_challenger_payload_buffer(&mut env, challenger_data)
         .await
         .unwrap();
 
@@ -189,7 +188,7 @@ async fn test_challenger_reveal_invalid_hash_slashes_and_reopens_commitment() {
     );
     let mut actual_reveal_args = raise_reveal_args.clone();
     actual_reveal_args.salt[0] ^= 1;
-    write_challenger_state_buffer(&mut env, challenger_data)
+    write_challenger_payload_buffer(&mut env, challenger_data)
         .await
         .unwrap();
 
@@ -238,7 +237,7 @@ async fn test_challenger_reveal_fails_after_reveal_deadline() {
         data_hash,
     );
     let challenger_data = env.operator_state_data.clone();
-    write_challenger_state_buffer(&mut env, challenger_data)
+    write_challenger_payload_buffer(&mut env, challenger_data)
         .await
         .unwrap();
     raise_for_reveal(&mut env, &reveal_args, CHALLENGE_STAKE)
@@ -270,16 +269,22 @@ async fn test_challenger_reveal_fails_with_wrong_challenger_buffer() {
 
     let mut ix = challenger_reveal(
         env.challenger.pubkey(),
-        env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         reveal_args,
     );
-    ix.accounts[4].pubkey = state_buffer_pda(
-        &env.delegated_account,
-        env.commit_seq,
+    ix.accounts[4].pubkey = payload_buffer_pda(
         &env.operator.pubkey(),
+        &env.delegated_account.to_bytes(),
     );
 
     assert!(process_ix(&mut env.context, ix, &[&env.challenger])
@@ -299,10 +304,12 @@ async fn test_challenger_reveal_fails_with_unfinalized_challenger_buffer() {
         account_data_hash(&expected_data),
     );
     let commit_seq = env.commit_seq;
-    write_challenger_state_buffer_args(
+    let buffer_id = env.delegated_account.to_bytes();
+    write_challenger_payload_buffer_args(
         &mut env,
-        WriteStateBufferArgs {
-            commit_seq,
+        WriteBufferArgs {
+            buffer_id,
+            generation: commit_seq as u64,
             total_len: expected_data.len() as u32,
             offset: 0,
             chunk: expected_data[..2].to_vec(),
@@ -329,7 +336,7 @@ async fn test_challenger_reveal_fails_with_wrong_fee_vault() {
         data_hash,
     );
     let challenger_data = env.operator_state_data.clone();
-    write_challenger_state_buffer(&mut env, challenger_data)
+    write_challenger_payload_buffer(&mut env, challenger_data)
         .await
         .unwrap();
     raise_for_reveal(&mut env, &reveal_args, CHALLENGE_STAKE)
@@ -338,10 +345,17 @@ async fn test_challenger_reveal_fails_with_wrong_fee_vault() {
 
     let mut ix = challenger_reveal(
         env.challenger.pubkey(),
-        env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         reveal_args,
     );
     ix.accounts[6].pubkey = env.challenger.pubkey();
@@ -465,8 +479,9 @@ async fn setup_challenger_reveal_env() -> ChallengerRevealEnv {
         &mut context,
         &operator,
         delegated_account,
-        WriteStateBufferArgs {
-            commit_seq,
+        WriteBufferArgs {
+            buffer_id: delegated_account.to_bytes(),
+            generation: commit_seq as u64,
             total_len: operator_state_data.len() as u32,
             offset: 0,
             chunk: operator_state_data.clone(),
@@ -497,8 +512,13 @@ async fn propose(
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         ProposeCommitmentArgs {
             commit_seq: env.commit_seq,
+            payload_generation: env.commit_seq as u64,
             lamports: env.committed_lamports,
             owner: env.committed_owner,
             allow_undelegation: false,
@@ -544,24 +564,32 @@ async fn reveal(
 ) -> Result<(), BanksClientError> {
     let ix = challenger_reveal(
         env.challenger.pubkey(),
-        env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        payload_buffer_pda(
+            &env.operator.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
+        payload_buffer_pda(
+            &env.challenger.pubkey(),
+            &env.delegated_account.to_bytes(),
+        ),
         args,
     );
 
     process_ix(&mut env.context, ix, &[&env.challenger]).await
 }
 
-async fn write_challenger_state_buffer(
+async fn write_challenger_payload_buffer(
     env: &mut ChallengerRevealEnv,
     data: Vec<u8>,
 ) -> Result<(), BanksClientError> {
-    write_challenger_state_buffer_args(
+    write_challenger_payload_buffer_args(
         env,
-        WriteStateBufferArgs {
-            commit_seq: env.commit_seq,
+        WriteBufferArgs {
+            buffer_id: env.delegated_account.to_bytes(),
+            generation: env.commit_seq as u64,
             total_len: data.len() as u32,
             offset: 0,
             chunk: data,
@@ -570,9 +598,9 @@ async fn write_challenger_state_buffer(
     .await
 }
 
-async fn write_challenger_state_buffer_args(
+async fn write_challenger_payload_buffer_args(
     env: &mut ChallengerRevealEnv,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
     write_state(
         &mut env.context,
@@ -632,14 +660,10 @@ async fn write_state(
     context: &mut ProgramTestContext,
     authority: &Keypair,
     account: Pubkey,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    let ix = write_state_buffer(
-        context.payer.pubkey(),
-        authority.pubkey(),
-        account,
-        args,
-    );
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
+    let ix = write_buffer(context.payer.pubkey(), authority.pubkey(), args);
 
     process_ix(context, ix, &[authority]).await
 }
@@ -710,7 +734,7 @@ struct ChallengeSnapshot {
     challenger_lamports: u64,
     challenger_owner: Pubkey,
     challenger_data_hash: [u8; 32],
-    challenger_state_buffer: Pubkey,
+    challenger_payload_buffer: Pubkey,
     reveal_deadline_slot: u64,
     account_lamports: u64,
 }
@@ -732,7 +756,7 @@ async fn read_challenge(env: &mut ChallengerRevealEnv) -> ChallengeSnapshot {
         challenger_lamports: challenge.challenger_lamports(),
         challenger_owner: *challenge.challenger_owner(),
         challenger_data_hash: *challenge.challenger_data_hash(),
-        challenger_state_buffer: *challenge.challenger_state_buffer(),
+        challenger_payload_buffer: *challenge.challenger_payload_buffer(),
         reveal_deadline_slot: challenge.reveal_deadline_slot(),
         account_lamports: account.lamports,
     }
@@ -783,6 +807,7 @@ fn valid_reveal_args(
     data_hash: [u8; 32],
 ) -> ChallengerRevealArgs {
     ChallengerRevealArgs {
+        payload_generation: 1,
         lamports,
         owner,
         data_hash,

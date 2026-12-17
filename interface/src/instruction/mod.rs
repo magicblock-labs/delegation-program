@@ -22,9 +22,9 @@ pub enum Instruction {
     /// Writes account-state payload bytes for Direct or fraud-proof consumption.
     ///
     /// TODO (snawaz/optimization): we can split this into two instructions such that
-    /// InitStateBuffer takes more arguments and AppendStateBuffer takes as less as
+    /// InitPayloadBuffer takes more arguments and AppendPayloadBuffer takes as less as
     /// possible.
-    WriteStateBuffer = 107,
+    WriteBuffer = 107,
     /// Applies an approved commitment to the delegated account.
     FinalizeCommitment = 108,
     /// Raises a hash-only challenge against a pending commitment.
@@ -38,14 +38,14 @@ pub enum Instruction {
     DelegateInline = 112,
     /// Applies prepared inline state through the parallel Direct-cluster hot path.
     CommitInline = 113,
-    /// Applies a prepared StateBuffer through the parallel Direct-cluster hot path.
+    /// Applies a prepared PayloadBuffer through the parallel Direct-cluster hot path.
     CommitStaged = 114,
     /// Handles resize and rent changes outside the parallel commit hot path.
     ResizeDelegatedAccount = 115,
     /// Returns a Direct or fraud-proof delegated account to its original owner.
     Undelegate = 116,
-    /// Closes a state buffer and returns its rent to the stored payer.
-    CloseStateBuffer = 117,
+    /// Closes a payload buffer and returns its rent to the stored payer.
+    CloseBuffer = 117,
     /// Delegates accounts using payload bytes staged in a source account.
     DelegateStaged = 118,
     /// Reserved for applying multiple inline account-state updates.

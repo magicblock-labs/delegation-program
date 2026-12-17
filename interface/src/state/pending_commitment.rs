@@ -55,6 +55,12 @@ pub struct PendingCommitment {
     /// Hash of full account data.
     pub data_hash: [u8; 32],
 
+    /// Operator PayloadBuffer retained until this commitment no longer needs it.
+    pub operator_payload_buffer: Address,
+
+    /// Exact PayloadBuffer generation containing the operator state.
+    pub operator_payload_generation: u64,
+
     /// Lamports committed by the operator.
     pub lamports: u64,
 

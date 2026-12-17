@@ -1,5 +1,5 @@
 use delegation_program_interface as dpi;
-use dpi::{CommitPayloadKind, CommitStagedArgs, StateBuffer};
+use dpi::{CommitPayloadKind, CommitStagedArgs, PayloadBuffer};
 use pinocchio::{error::ProgramError, AccountView, ProgramResult};
 use wheels::{require, require_n_accounts};
 
@@ -7,7 +7,7 @@ use crate::processor::internal::{
     apply_commit, CommitInput, DiffUpdate, FullDataUpdate,
 };
 
-/// Commit and apply one finalized StateBuffer for a Direct cluster.
+/// Commit and apply one finalized PayloadBuffer for a Direct cluster.
 ///
 /// The delegated account must already have the committed data length. Keeping
 /// resizing and rent movement in `ResizeDelegatedAccount` allows this path to
@@ -18,7 +18,7 @@ use crate::processor::internal::{
 /// 0: `[signer]`           current validator
 /// 1: `[writable]`         delegated account
 /// 2: `[writable]`         DelegationState PDA
-/// 3: `[]`                 finalized StateBuffer PDA
+/// 3: `[]`                 finalized PayloadBuffer PDA
 /// 4: `[]`                 DelegationCluster PDA
 #[inline(always)]
 pub fn process_commit_staged(
@@ -29,7 +29,7 @@ pub fn process_commit_staged(
         current_validator, // force multi-line
         delegated_account,
         delegation_state,
-        state_buffer,
+        payload_buffer,
         delegation_cluster,
     ] = require_n_accounts!(accounts, 5);
 
@@ -40,6 +40,7 @@ pub fn process_commit_staged(
     // SAFETY: The exact-length check covers this entirely fixed-size layout.
     let args = unsafe { CommitStagedArgs::decode_unchecked(data) };
     let commit_seq = args.commit_seq();
+    let payload_generation = args.payload_generation();
     let allow_undelegation = args.allow_undelegation();
     let payload_kind = args.payload_kind();
 
@@ -47,12 +48,12 @@ pub fn process_commit_staged(
     // ordinary CommitInline, so allowing it to choose bytes from another
     // account grants no additional authority. We retain the finalized-state
     // check because it cheaply catches incomplete uploads made through
-    // WriteStateBuffer. The following costly StateBuffer checks are
+    // WriteBuffer. The following costly PayloadBuffer checks are
     // deliberately omitted:
     //
-    // - PDA, owner, discriminator, and stored authority, account, and commit
-    //   sequence bindings: deriving and decoding them only authenticates where
-    //   validator-chosen bytes were staged;
+    // - PDA, owner, discriminator, and stored authority and buffer-id bindings:
+    //   deriving and decoding them only authenticates where validator-chosen
+    //   bytes were staged;
     //
     // - payload length and capacity, and alignment padding: these only catch
     //   mistakes made while staging validator-chosen bytes;
@@ -66,24 +67,25 @@ pub fn process_commit_staged(
     //   account, so address-reference pointer comparisons prove that the
     //   payload does not alias either account whose data is mutated;
     //
-    // - `state_buffer_payload` checks the payload offset once instead of
-    //   decoding and validating the complete StateBuffer layout;
+    // - `payload_buffer_payload` checks the payload offset once instead of
+    //   decoding and validating the complete PayloadBuffer layout;
     //
     // - `DiffSet::try_new` validates diff structure below, while full account
     //   data is intentionally opaque.
     require!(
-        !core::ptr::eq(state_buffer.address(), delegated_account.address()),
+        !core::ptr::eq(payload_buffer.address(), delegated_account.address()),
         ProgramError::InvalidAccountData
     );
     require!(
-        !core::ptr::eq(state_buffer.address(), delegation_state.address()),
+        !core::ptr::eq(payload_buffer.address(), delegation_state.address()),
         ProgramError::InvalidAccountData
     );
 
     // SAFETY: The pointer checks above prove that the buffer does not share
     // backing data with either account mutated during finalization.
-    let state_buffer_data = unsafe { state_buffer.borrow_unchecked() };
-    let payload = state_buffer_payload(state_buffer_data)?;
+    let payload_buffer_data = unsafe { payload_buffer.borrow_unchecked() };
+    let payload =
+        payload_buffer_payload(payload_buffer_data, payload_generation)?;
 
     // SAFETY: The pointer checks above establish the non-aliasing required by
     // `apply_commit` while `payload` remains alive.
@@ -121,18 +123,44 @@ pub fn process_commit_staged(
 }
 
 #[inline(always)]
-fn state_buffer_payload(data: &[u8]) -> Result<&[u8], ProgramError> {
+fn payload_buffer_payload(
+    data: &[u8],
+    expected_generation: u64,
+) -> Result<&[u8], ProgramError> {
     require!(
-        data.len() >= StateBuffer::PAYLOAD_BYTES_OFFSET,
+        data.len() >= PayloadBuffer::OFFSET_PAYLOAD_BYTES,
         ProgramError::InvalidAccountData
     );
 
-    // SAFETY: The length check above covers the finalized byte.
+    // SAFETY: The length check above covers all fixed fields read below.
+    let generation = unsafe {
+        data.as_ptr()
+            .add(PayloadBuffer::OFFSET_GENERATION)
+            .cast::<u64>()
+            .read_unaligned()
+    };
     require!(
-        unsafe { *data.get_unchecked(StateBuffer::OFFSET_FINALIZED) } == 1,
+        generation == expected_generation,
+        ProgramError::InvalidInstructionData
+    );
+    require!(
+        unsafe { *data.get_unchecked(PayloadBuffer::OFFSET_FINALIZED) } == 1,
         ProgramError::InvalidInstructionData
     );
 
-    // SAFETY: The length check above covers the payload's starting offset.
-    Ok(unsafe { data.get_unchecked(StateBuffer::PAYLOAD_BYTES_OFFSET..) })
+    let payload_len = unsafe {
+        data.as_ptr()
+            .add(PayloadBuffer::OFFSET_TOTAL_LEN)
+            .cast::<u32>()
+            .read_unaligned() as usize
+    };
+    let payload_end = PayloadBuffer::OFFSET_PAYLOAD_BYTES
+        .checked_add(payload_len)
+        .ok_or(ProgramError::InvalidAccountData)?;
+    require!(payload_end <= data.len(), ProgramError::InvalidAccountData);
+
+    // SAFETY: The bounds check above covers the active payload range.
+    Ok(unsafe {
+        data.get_unchecked(PayloadBuffer::OFFSET_PAYLOAD_BYTES..payload_end)
+    })
 }

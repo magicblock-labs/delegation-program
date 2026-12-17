@@ -4,18 +4,21 @@ use dpi::{
         challenger_reveal, finalize_challenger_commitment, finalize_commitment,
         propose_commitment, raise_challenge, register_operator,
         register_verifier, resolve_dispute, update_delegation_cluster,
-        update_verifier_registry, write_state_buffer,
+        update_verifier_registry, write_buffer,
     },
     legacy::pda::{
         delegation_metadata_pda_from_delegated_account,
         delegation_record_pda_from_delegated_account, fees_vault_pda,
     },
-    pda::{challenge_pda, operator_bond_pda, pending_commitment_pda},
+    pda::{
+        challenge_pda, operator_bond_pda, payload_buffer_pda,
+        pending_commitment_pda,
+    },
     Challenge, ChallengeConfig, ChallengerRevealArgs, OperatorBond,
     OperatorStatus, PendingCommitment, ProposeCommitmentArgs,
     RaiseChallengeArgs, RegisterOperatorArgs, RegisterVerifierArgs,
     ResolveDisputeArgs, UpdateDelegationClusterArgs,
-    UpdateVerifierRegistryArgs, VerifierRegistryAction, WriteStateBufferArgs,
+    UpdateVerifierRegistryArgs, VerifierRegistryAction, WriteBufferArgs,
     CHALLENGE_OUTCOME_CHALLENGER_CORRECT_OPERATOR_SLASHED,
     CHALLENGE_OUTCOME_OPERATOR_CORRECT_CHALLENGER_SLASHED,
     CHALLENGE_STATUS_AWAITING_RESOLVER, CHALLENGE_STATUS_TERMINAL,
@@ -134,6 +137,7 @@ async fn test_resolve_dispute_operator_correct_slashes_challenger_and_selects_op
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        challenger_payload_buffer(&env),
     );
     assert!(process_ix(&mut env.context, ix, &[&env.challenger])
         .await
@@ -144,6 +148,7 @@ async fn test_resolve_dispute_operator_correct_slashes_challenger_and_selects_op
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        operator_payload_buffer(&env),
     );
     process_ix(&mut env.context, ix, &[&env.operator])
         .await
@@ -230,6 +235,7 @@ async fn test_resolve_dispute_challenger_correct_refunds_challenger_and_slashes_
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        operator_payload_buffer(&env),
     );
     assert!(process_ix(&mut env.context, ix, &[&env.operator])
         .await
@@ -240,6 +246,7 @@ async fn test_resolve_dispute_challenger_correct_refunds_challenger_and_slashes_
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        challenger_payload_buffer(&env),
     );
     process_ix(&mut env.context, ix, &[&env.challenger])
         .await
@@ -272,6 +279,7 @@ async fn test_resolve_dispute_fails_with_wrong_resolver() {
         env.challenger.pubkey(),
         env.delegated_account,
         env.commit_seq,
+        challenger_payload_buffer(&env),
         ResolveDisputeArgs {
             decision: DISPUTE_DECISION_OPERATOR_STATE_CORRECT,
         },
@@ -324,6 +332,7 @@ async fn test_resolve_dispute_fails_with_wrong_operator_bond() {
         env.challenger.pubkey(),
         env.delegated_account,
         env.commit_seq,
+        challenger_payload_buffer(&env),
         ResolveDisputeArgs {
             decision: DISPUTE_DECISION_OPERATOR_STATE_CORRECT,
         },
@@ -346,6 +355,7 @@ async fn test_resolve_dispute_fails_with_wrong_fee_vault() {
         env.challenger.pubkey(),
         env.delegated_account,
         env.commit_seq,
+        challenger_payload_buffer(&env),
         ResolveDisputeArgs {
             decision: DISPUTE_DECISION_OPERATOR_STATE_CORRECT,
         },
@@ -493,8 +503,9 @@ async fn setup_resolve_dispute_env() -> ResolveDisputeEnv {
         &mut context,
         &operator,
         delegated_account,
-        WriteStateBufferArgs {
-            commit_seq,
+        WriteBufferArgs {
+            buffer_id: delegated_account.to_bytes(),
+            generation: commit_seq as u64,
             total_len: operator_state_data.len() as u32,
             offset: 0,
             chunk: operator_state_data.clone(),
@@ -528,7 +539,7 @@ async fn open_dispute(env: &mut ResolveDisputeEnv) {
         env.committed_owner,
         account_data_hash(&env.challenger_state_data),
     );
-    write_challenger_state_buffer(env, env.challenger_state_data.clone())
+    write_challenger_payload_buffer(env, env.challenger_state_data.clone())
         .await
         .unwrap();
     raise_for_reveal(env, &reveal_args, CHALLENGE_STAKE)
@@ -550,8 +561,10 @@ async fn propose(env: &mut ResolveDisputeEnv) -> Result<(), BanksClientError> {
         env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
+        operator_payload_buffer(env),
         ProposeCommitmentArgs {
             commit_seq: env.commit_seq,
+            payload_generation: env.commit_seq as u64,
             lamports: env.committed_lamports,
             owner: env.committed_owner,
             allow_undelegation: false,
@@ -597,10 +610,11 @@ async fn reveal(
 ) -> Result<(), BanksClientError> {
     let ix = challenger_reveal(
         env.challenger.pubkey(),
-        env.operator.pubkey(),
         env.delegation_cluster,
         env.delegated_account,
         env.commit_seq,
+        operator_payload_buffer(env),
+        challenger_payload_buffer(env),
         args,
     );
 
@@ -617,13 +631,18 @@ async fn resolve(
         env.challenger.pubkey(),
         env.delegated_account,
         env.commit_seq,
+        if args.decision == DISPUTE_DECISION_OPERATOR_STATE_CORRECT {
+            challenger_payload_buffer(env)
+        } else {
+            operator_payload_buffer(env)
+        },
         args,
     );
 
     process_ix(&mut env.context, ix, &[&env.resolver]).await
 }
 
-async fn write_challenger_state_buffer(
+async fn write_challenger_payload_buffer(
     env: &mut ResolveDisputeEnv,
     data: Vec<u8>,
 ) -> Result<(), BanksClientError> {
@@ -631,8 +650,9 @@ async fn write_challenger_state_buffer(
         &mut env.context,
         &env.challenger,
         env.delegated_account,
-        WriteStateBufferArgs {
-            commit_seq: env.commit_seq,
+        WriteBufferArgs {
+            buffer_id: env.delegated_account.to_bytes(),
+            generation: env.commit_seq as u64,
             total_len: data.len() as u32,
             offset: 0,
             chunk: data,
@@ -690,14 +710,10 @@ async fn write_state(
     context: &mut ProgramTestContext,
     authority: &Keypair,
     account: Pubkey,
-    args: WriteStateBufferArgs,
+    args: WriteBufferArgs,
 ) -> Result<(), BanksClientError> {
-    let ix = write_state_buffer(
-        context.payer.pubkey(),
-        authority.pubkey(),
-        account,
-        args,
-    );
+    debug_assert_eq!(args.buffer_id, account.to_bytes());
+    let ix = write_buffer(context.payer.pubkey(), authority.pubkey(), args);
 
     process_ix(context, ix, &[authority]).await
 }
@@ -860,6 +876,7 @@ fn valid_reveal_args(
     data_hash: [u8; 32],
 ) -> ChallengerRevealArgs {
     ChallengerRevealArgs {
+        payload_generation: 1,
         lamports,
         owner,
         data_hash,
@@ -872,6 +889,20 @@ fn challenge_address(env: &ResolveDisputeEnv) -> Pubkey {
         &env.delegated_account,
         env.commit_seq,
         &env.challenger.pubkey(),
+    )
+}
+
+fn operator_payload_buffer(env: &ResolveDisputeEnv) -> Pubkey {
+    payload_buffer_pda(
+        &env.operator.pubkey(),
+        &env.delegated_account.to_bytes(),
+    )
+}
+
+fn challenger_payload_buffer(env: &ResolveDisputeEnv) -> Pubkey {
+    payload_buffer_pda(
+        &env.challenger.pubkey(),
+        &env.delegated_account.to_bytes(),
     )
 }
 

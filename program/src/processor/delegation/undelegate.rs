@@ -1,8 +1,8 @@
 use delegation_program_interface as dpi;
 use dpi::{
     error::DlpError,
-    pda::{DELEGATION_STATE_SEED, STATE_BUFFER_SEED},
-    DelegationCluster, DelegationState, StateBuffer, SurplusVault,
+    pda::{DELEGATION_STATE_SEED, PAYLOAD_BUFFER_SEED},
+    DelegationCluster, DelegationState, PayloadBuffer, SurplusVault,
     UndelegateArgs, UndelegationRequester,
 };
 use pinocchio::{
@@ -30,14 +30,13 @@ use crate::{
 ///
 /// Ordinary-size accounts reuse `DelegationState` as the temporary byte buffer
 /// passed to the owner callback. If the account exceeds Solana's one-instruction
-/// data-growth limit, the caller must instead provide a finalized `StateBuffer`
+/// data-growth limit, the caller must instead provide a finalized `PayloadBuffer`
 /// containing the current account bytes. That buffer is transport only: its
 /// authority must be the current validator, regardless of which state won an
 /// earlier fraud-proof dispute.
 ///
-/// Buffered undelegation consumes and closes the `StateBuffer`. Its rent must be
-/// returned to the payer recorded by the first `WriteStateBuffer` call, which
-/// may differ from the current validator.
+/// Buffered undelegation only consumes the selected generation. The caller may
+/// reuse the buffer or close it after this instruction succeeds.
 ///
 /// Accounts:
 /// 0: `[signer, writable]` current cluster validator
@@ -47,8 +46,7 @@ use crate::{
 /// 4: `[]`                 DelegationCluster PDA
 /// 5: `[writable]`         DelegationState rent payer
 /// 6: `[writable]`         cluster SurplusVault PDA
-/// 7: `[writable, optional]` finalized full-state buffer
-/// 8: `[writable, optional]` StateBuffer rent payer
+/// 7: `[optional]`          finalized full-state PayloadBuffer
 #[inline(never)]
 pub fn process_undelegate(
     accounts: &[AccountView],
@@ -78,8 +76,8 @@ pub fn process_undelegate(
     require_owned_by!(delegated_account, &crate::ID);
     require!(delegated_account.is_writable(), ProgramError::Immutable);
     require!(delegation_rent_payer.is_writable(), ProgramError::Immutable);
-    let state_buffer_commit_seq = args.state_buffer_commit_seq();
-    let state_buffer = match (state_buffer_commit_seq, optional_accounts) {
+    let payload_generation = args.payload_generation();
+    let payload_buffer = match (payload_generation, optional_accounts) {
         (None, []) => {
             require!(
                 delegated_account.data_len()
@@ -88,16 +86,14 @@ pub fn process_undelegate(
             );
             None
         }
-        (Some(commit_seq), [state_buffer, rent_payer]) => {
-            require!(rent_payer.is_writable(), ProgramError::Immutable);
-            validate_undelegation_state_buffer(
+        (Some(generation), [payload_buffer]) => {
+            validate_undelegation_payload_buffer(
                 current_validator,
                 delegated_account,
-                state_buffer,
-                rent_payer,
-                commit_seq,
+                payload_buffer,
+                generation,
             )?;
-            Some((state_buffer, rent_payer))
+            Some(payload_buffer)
         }
         _ => return Err(ProgramError::InvalidInstructionData),
     };
@@ -165,13 +161,6 @@ pub fn process_undelegate(
             state.resize_args().is_none(),
             DlpError::InvalidDelegatedState
         );
-        if let Some(commit_seq) = state_buffer_commit_seq {
-            require_eq!(
-                commit_seq,
-                state.last_commit_seq(),
-                DlpError::NonceOutOfOrder
-            );
-        }
         match state.undelegation_requester() {
             value if value == UndelegationRequester::Validator.value() => {}
             value if value == UndelegationRequester::None.value() => {
@@ -235,46 +224,39 @@ pub fn process_undelegate(
         delegated_account,
         owner_program,
         delegation_state,
-        state_buffer.map(|(state_buffer, _)| state_buffer),
+        payload_buffer,
         surplus_vault,
         state_bump,
     )?;
-    if let Some((state_buffer, rent_payer)) = state_buffer {
-        close_consumed_state_buffer(state_buffer, rent_payer)?;
-    }
     close_pda(delegation_state, delegation_rent_payer)
 }
 
-fn validate_undelegation_state_buffer(
+fn validate_undelegation_payload_buffer(
     current_validator: &AccountView,
     delegated_account: &AccountView,
-    state_buffer: &AccountView,
-    rent_payer: &AccountView,
-    commit_seq: u32,
+    payload_buffer: &AccountView,
+    generation: u64,
 ) -> ProgramResult {
-    require_owned_by!(state_buffer, &crate::ID);
-    require!(state_buffer.is_writable(), ProgramError::Immutable);
+    require_owned_by!(payload_buffer, &crate::ID);
 
-    let state_buffer_data = state_buffer.try_borrow()?;
-    let state = StateBuffer::decode(state_buffer_data.as_ref())?;
-    let commit_seq_bytes = commit_seq.to_le_bytes();
-    let state_buffer_bump = [state.bump()];
+    let payload_buffer_data = payload_buffer.try_borrow()?;
+    let state = PayloadBuffer::decode(payload_buffer_data.as_ref())?;
+    let payload_buffer_bump = [state.bump()];
     dpi::require_initialized_pda_fast!(
-        state_buffer,
+        payload_buffer,
         &[
-            STATE_BUFFER_SEED,
-            delegated_account.address().as_ref(),
-            &commit_seq_bytes,
+            PAYLOAD_BUFFER_SEED,
             current_validator.address().as_ref(),
-            &state_buffer_bump,
+            state.buffer_id().as_ref(),
+            &payload_buffer_bump,
             crate::ID.as_ref(),
             PDA_MARKER,
         ],
-        true
+        false
     );
     require_eq!(
         &state.discriminator(),
-        &StateBuffer::DISCRIMINATOR,
+        &PayloadBuffer::DISCRIMINATOR,
         ProgramError::InvalidAccountData
     );
     require_eq_keys!(
@@ -282,20 +264,15 @@ fn validate_undelegation_state_buffer(
         current_validator.address(),
         DlpError::InvalidAuthority
     );
-    require_eq_keys!(
-        state.rent_payer(),
-        rent_payer.address(),
-        DlpError::InvalidStateBufferRentPayer
-    );
-    require_eq_keys!(
-        state.account_pubkey(),
-        delegated_account.address(),
-        ProgramError::InvalidAccountData
+    require_eq!(
+        state.generation(),
+        generation,
+        ProgramError::InvalidInstructionData
     );
     require_eq!(
-        state.commit_seq(),
-        commit_seq,
-        ProgramError::InvalidInstructionData
+        state.locked_by().is_none(),
+        true,
+        DlpError::PayloadBufferInUse
     );
     require!(state.finalized(), ProgramError::InvalidAccountData);
     require_eq!(
@@ -313,23 +290,6 @@ fn validate_undelegation_state_buffer(
         ProgramError::InvalidAccountData
     );
     Ok(())
-}
-
-fn close_consumed_state_buffer(
-    state_buffer: &AccountView,
-    rent_payer: &AccountView,
-) -> ProgramResult {
-    rent_payer.set_lamports(
-        rent_payer
-            .lamports()
-            .checked_add(state_buffer.lamports())
-            .ok_or(DlpError::Overflow)?,
-    );
-    state_buffer.set_lamports(0);
-    unsafe {
-        state_buffer.assign(&pinocchio_system::ID);
-    }
-    state_buffer.resize(0)
 }
 
 fn settle_exit_lamports(

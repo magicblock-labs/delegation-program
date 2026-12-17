@@ -1,7 +1,7 @@
-//! Processors shared by Direct and fraud-proof state-buffer flows.
+//! Processors shared by Direct and fraud-proof payload-buffer flows.
 
-mod close_state_buffer;
-mod write_state_buffer;
+mod close_buffer;
+mod write_buffer;
 
-pub use close_state_buffer::*;
-pub use write_state_buffer::*;
+pub use close_buffer::*;
+pub use write_buffer::*;

@@ -5,11 +5,11 @@ use dpi::{
         DelegationMetadataRef, DelegationRecord, UndelegationRequester,
     },
     pda::{
-        DELEGATION_CLUSTER_SEED, OPERATOR_BOND_SEED, PENDING_COMMITMENT_SEED,
-        STATE_BUFFER_SEED, VERIFIER_REGISTRY_SEED,
+        DELEGATION_CLUSTER_SEED, OPERATOR_BOND_SEED, PAYLOAD_BUFFER_SEED,
+        PENDING_COMMITMENT_SEED, VERIFIER_REGISTRY_SEED,
     },
     ChallengeConfigView, DelegationCluster, OperatorBond, OperatorStatus,
-    PendingCommitment, ProposeCommitmentArgs, SelectedVerifier, StateBuffer,
+    PayloadBuffer, PendingCommitment, ProposeCommitmentArgs, SelectedVerifier,
     VerifierRegistry, PENDING_COMMITMENT_STATUS_ACTIVE,
 };
 use pinocchio::{
@@ -43,7 +43,7 @@ use crate::{
 /// 0: `[signer, writable]` current validator and pending account rent payer
 /// 1: `[]`                 OperatorBond PDA
 /// 2: `[writable]`         PendingCommitment PDA
-/// 3: `[]`                 finalized StateBuffer PDA
+/// 3: `[writable]`         finalized operator PayloadBuffer PDA
 /// 4: `[]`                 delegated account
 /// 5: `[]`                 DelegationRecord PDA
 /// 6: `[]`                 DelegationMetadata PDA
@@ -59,7 +59,7 @@ pub fn process_propose_commitment(
         current_validator, // force multi-line
         operator_bond,
         pending_commitment,
-        state_buffer,
+        payload_buffer,
         delegated_account,
         delegation_record,
         delegation_metadata,
@@ -72,6 +72,7 @@ pub fn process_propose_commitment(
 
     require_signer!(current_validator);
     require_owned_pda(delegated_account, &crate::ID, "delegated account")?;
+    require_owned_pda(payload_buffer, &crate::ID, "payload buffer")?;
 
     let delegation_cluster_data = delegation_cluster.try_borrow()?;
     let delegation_cluster_state =
@@ -99,18 +100,6 @@ pub fn process_propose_commitment(
         "operator bond",
     )?;
     let commit_seq_bytes = args.commit_seq().to_le_bytes();
-    require_initialized_pda(
-        state_buffer,
-        &[
-            STATE_BUFFER_SEED,
-            delegated_account.address().as_ref(),
-            &commit_seq_bytes,
-            current_validator.address().as_ref(),
-        ],
-        &crate::ID,
-        false,
-        "state buffer",
-    )?;
     require_initialized_delegation_record(
         delegated_account,
         delegation_record,
@@ -144,15 +133,16 @@ pub fn process_propose_commitment(
     );
     drop(operator_bond_data);
 
-    let state_buffer_data = state_buffer.try_borrow()?;
-    let state_buffer_state = StateBuffer::decode(state_buffer_data.as_ref())?;
-    let data_hash = validate_state_buffer(
-        &state_buffer_state,
+    let payload_buffer_data = payload_buffer.try_borrow()?;
+    let payload_buffer_state =
+        PayloadBuffer::decode(payload_buffer_data.as_ref())?;
+    let data_hash = validate_payload_buffer(
+        &payload_buffer_state,
+        payload_buffer,
         current_validator,
-        delegated_account,
-        args.commit_seq(),
+        args.payload_generation(),
     )?;
-    drop(state_buffer_data);
+    drop(payload_buffer_data);
 
     let delegation_record_data = delegation_record.try_borrow()?;
     let delegation_record_state =
@@ -255,6 +245,8 @@ pub fn process_propose_commitment(
         da_pointer_hash: *args.da_pointer_hash(),
         account_state_hash,
         data_hash,
+        operator_payload_buffer: *payload_buffer.address(),
+        operator_payload_generation: args.payload_generation(),
         lamports: args.lamports(),
         owner: *args.owner(),
         allow_undelegation: args.allow_undelegation(),
@@ -311,6 +303,9 @@ pub fn process_propose_commitment(
 
     pending_commitment_state
         .encode_to(pending_commitment.try_borrow_mut()?.as_mut())?;
+    PayloadBuffer::decode_mut(payload_buffer)?
+        .locked_by_mut()
+        .set(Some(*pending_commitment.address()));
     VerifierRegistry::decode_mut(verifier_registry)?
         .next_selection_index_mut()
         .set(next_selection_index);
@@ -368,42 +363,53 @@ fn validate_delegation_cluster<'a>(
     ))
 }
 
-fn validate_state_buffer(
-    state_buffer: &dpi::StateBufferView<'_>,
+fn validate_payload_buffer(
+    payload_buffer: &dpi::PayloadBufferView<'_>,
+    payload_buffer_account: &AccountView,
     operator: &AccountView,
-    delegated_account: &AccountView,
-    commit_seq: u32,
+    generation: u64,
 ) -> Result<[u8; 32], ProgramError> {
-    if state_buffer.discriminator() != StateBuffer::DISCRIMINATOR {
+    if payload_buffer.discriminator() != PayloadBuffer::DISCRIMINATOR {
         return Err(ProgramError::InvalidAccountData);
     }
     require_eq_keys!(
-        state_buffer.authority(),
+        payload_buffer.authority(),
         operator.address(),
         DlpError::InvalidAuthority
     );
-    require_eq_keys!(
-        state_buffer.account_pubkey(),
-        delegated_account.address(),
-        ProgramError::InvalidAccountData
-    );
+    require_initialized_pda(
+        payload_buffer_account,
+        &[
+            PAYLOAD_BUFFER_SEED,
+            operator.address().as_ref(),
+            payload_buffer.buffer_id().as_ref(),
+        ],
+        &crate::ID,
+        true,
+        "payload buffer",
+    )?;
     require_eq!(
-        state_buffer.commit_seq(),
-        commit_seq,
+        payload_buffer.generation(),
+        generation,
         ProgramError::InvalidInstructionData
     );
     require_eq!(
-        state_buffer.finalized(),
+        payload_buffer.locked_by().is_none(),
+        true,
+        DlpError::PayloadBufferInUse
+    );
+    require_eq!(
+        payload_buffer.finalized(),
         true,
         ProgramError::InvalidInstructionData
     );
     require_eq!(
-        state_buffer.payload().len(),
-        state_buffer.total_len() as usize,
+        payload_buffer.payload().len(),
+        payload_buffer.total_len() as usize,
         ProgramError::InvalidInstructionData
     );
 
-    Ok(*state_buffer.data_hash())
+    Ok(*payload_buffer.data_hash())
 }
 
 fn select_verifiers_round_robin(

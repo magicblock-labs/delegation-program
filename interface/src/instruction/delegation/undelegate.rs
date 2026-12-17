@@ -5,7 +5,7 @@ use solana_program::{
 use wheels::{layout::Encodable, DataLayoutError};
 
 use crate::{
-    pda::{delegation_state_pda, state_buffer_pda, surplus_vault_pda},
+    pda::{delegation_state_pda, surplus_vault_pda},
     UndelegateArgs,
 };
 
@@ -17,26 +17,22 @@ use crate::{
 /// selected state during finalization, so undelegation only returns the account
 /// to its original owner.
 ///
-/// Without a state buffer, undelegation temporarily copies the account data into
+/// Without a payload buffer, undelegation temporarily copies the account data into
 /// `DelegationState`. This path is limited by Solana's maximum account-data
 /// growth per instruction. A larger account requires a finalized full-state
-/// buffer authored by the current validator. `args.state_buffer_commit_seq` and
-/// `state_buffer_rent_payer` must then both be present. The buffer must contain
-/// the current delegated-account bytes and, after restoration succeeds, is
-/// closed to its recorded rent payer.
-///
-/// `state_buffer_rent_payer` must be present exactly when
-/// `args.state_buffer_commit_seq` is present.
+/// buffer authored by the current validator. `args.payload_generation` and
+/// `payload_buffer` must then both be present. The buffer must contain the
+/// current delegated-account bytes. The caller may reuse it or close it after
+/// undelegation succeeds.
 pub fn undelegate(
     current_validator: Pubkey,
     delegated_account: Pubkey,
     original_owner: Pubkey,
     delegation_cluster: Pubkey,
     delegation_rent_payer: Pubkey,
-    state_buffer_rent_payer: Option<Pubkey>,
+    payload_buffer: Option<Pubkey>,
     args: UndelegateArgs,
 ) -> Result<Instruction, DataLayoutError> {
-    let state_buffer_commit_seq = args.state_buffer_commit_seq;
     let mut accounts = vec![
         AccountMeta::new(current_validator, true),
         AccountMeta::new(delegated_account, false),
@@ -46,20 +42,10 @@ pub fn undelegate(
         AccountMeta::new(delegation_rent_payer, false),
         AccountMeta::new(surplus_vault_pda(&delegation_cluster), false),
     ];
-    match (state_buffer_commit_seq, state_buffer_rent_payer) {
+    match (args.payload_generation, payload_buffer) {
         (None, None) => {}
-        (Some(commit_seq), Some(rent_payer)) => {
-            accounts.extend_from_slice(&[
-                AccountMeta::new(
-                    state_buffer_pda(
-                        &delegated_account,
-                        commit_seq,
-                        &current_validator,
-                    ),
-                    false,
-                ),
-                AccountMeta::new(rent_payer, false),
-            ]);
+        (Some(_), Some(payload_buffer)) => {
+            accounts.push(AccountMeta::new_readonly(payload_buffer, false));
         }
         _ => return Err(DataLayoutError::InvalidDataLength),
     }

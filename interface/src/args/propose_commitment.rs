@@ -6,6 +6,9 @@ use wheels::variable_offset_layout;
 pub struct ProposeCommitmentArgs {
     pub commit_seq: u32,
 
+    /// Operator PayloadBuffer generation containing the proposed state.
+    pub payload_generation: u64,
+
     pub lamports: u64,
 
     pub owner: Address,

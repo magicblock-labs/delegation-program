@@ -100,5 +100,5 @@ pub fn resize_delegated_account_step_count(
         return 0;
     }
 
-    growth.div_ceil(crate::StateBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
+    growth.div_ceil(crate::PayloadBuffer::MAX_ACCOUNT_DATA_GROWTH_PER_WRITE)
 }

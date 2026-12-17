@@ -5,20 +5,18 @@ use solana_program::{
 use wheels::layout::Encodable;
 
 use crate::{
-    pda::{
-        challenge_pda, pending_commitment_pda, protocol_fees_vault_pda,
-        state_buffer_pda,
-    },
+    pda::{challenge_pda, pending_commitment_pda, protocol_fees_vault_pda},
     ChallengerRevealArgs,
 };
 
 /// Builds the instruction that reveals challenger state for a challenge.
 pub fn challenger_reveal(
     challenger: Pubkey,
-    operator: Pubkey,
     delegation_cluster: Pubkey,
     account: Pubkey,
     commit_seq: u32,
+    operator_payload_buffer: Pubkey,
+    challenger_payload_buffer: Pubkey,
     args: ChallengerRevealArgs,
 ) -> Instruction {
     Instruction {
@@ -33,14 +31,8 @@ pub fn challenger_reveal(
                 pending_commitment_pda(&account, commit_seq),
                 false,
             ),
-            AccountMeta::new_readonly(
-                state_buffer_pda(&account, commit_seq, &operator),
-                false,
-            ),
-            AccountMeta::new_readonly(
-                state_buffer_pda(&account, commit_seq, &challenger),
-                false,
-            ),
+            AccountMeta::new_readonly(operator_payload_buffer, false),
+            AccountMeta::new(challenger_payload_buffer, false),
             AccountMeta::new_readonly(delegation_cluster, false),
             AccountMeta::new(protocol_fees_vault_pda(), false),
         ],

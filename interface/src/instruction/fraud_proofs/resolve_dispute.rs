@@ -19,6 +19,7 @@ pub fn resolve_dispute(
     challenger: Pubkey,
     account: Pubkey,
     commit_seq: u32,
+    rejected_payload_buffer: Pubkey,
     args: ResolveDisputeArgs,
 ) -> Instruction {
     Instruction {
@@ -37,6 +38,7 @@ pub fn resolve_dispute(
             AccountMeta::new(challenger, false),
             AccountMeta::new_readonly(delegation_cluster, false),
             AccountMeta::new(protocol_fees_vault_pda(), false),
+            AccountMeta::new(rejected_payload_buffer, false),
         ],
         data: [
             dpi::Instruction::ResolveDispute.to_vec(),
