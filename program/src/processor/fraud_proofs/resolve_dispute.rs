@@ -113,7 +113,7 @@ pub fn process_resolve_dispute(
             ),
             _ => return Err(ProgramError::InvalidInstructionData),
         };
-    validate_rejected_payload_buffer(
+    validate_locked_payload_buffer(
         rejected_payload_buffer,
         expected_rejected_buffer,
         expected_generation,
@@ -197,7 +197,7 @@ pub fn process_resolve_dispute(
     Ok(())
 }
 
-fn validate_rejected_payload_buffer(
+pub(super) fn validate_locked_payload_buffer(
     payload_buffer: &AccountView,
     expected_address: &pinocchio::address::Address,
     expected_generation: u64,

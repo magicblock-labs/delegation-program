@@ -60,6 +60,8 @@ pub enum Instruction {
     WithdrawStake = 123,
     /// Ends an unrevealed challenge after its deadline.
     MarkChallengerRevealTimeout = 124,
+    /// Handles a closed, under-approved Challenge window.
+    ExtendChallengeWindow = 125,
 }
 
 impl Instruction {
