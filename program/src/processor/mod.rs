@@ -77,5 +77,8 @@ pub fn process_instruction(
         Instruction::MarkChallengerRevealTimeout => {
             process_mark_challenger_reveal_timeout(accounts, data)
         }
+        Instruction::ExtendChallengeWindow => {
+            process_extend_challenge_window(accounts, data)
+        }
     }
 }

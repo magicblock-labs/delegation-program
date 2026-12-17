@@ -621,7 +621,7 @@ These instructions can be skipped while implementing the first usable v2 flow.
 | `RotateValidator`<ul><li>ix-data: <code>new_validator</code></li><li>accounts: <strong>validator rotation authority signer, DelegationCluster</strong></li></ul> | External rotation controller | Deferred. Replaces the cluster's current validator. DLP enforces the signer and account update; key handover and transaction forwarding are external responsibilities. |
 | `RequestStakeWithdrawal`<ul><li>ix-data: <code>actor_kind</code></li><li>accounts: <strong>actor signer, OperatorBond or VerifierBond, DelegationCluster, VerifierRegistry for verifiers</strong></li></ul> | Operator or verifier | Marks the bond as exiting and records the request slot. A verifier also leaves the selection registry. The bond retains the stake. |
 | `WithdrawStake`<ul><li>ix-data: <code>actor_kind</code></li><li>accounts: <strong>actor signer, bond, DelegationCluster, VerifierRegistry for verifiers</strong></li></ul> | Operator or verifier | An exiting verifier outside the registry reclaims stake and rent after the cluster payout delay. Operator payouts are deferred until commitments track their locks. |
-| `ExtendChallengeWindow`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>cranker, PendingCommitment, DelegationCluster</strong></li></ul> | Cranker | Low priority. Extends an under-approved commitment according to the commitment's cluster policy, or expires it after the maximum extensions. Initial v2 can expire under-approved commitments instead. |
+| `ExtendChallengeWindow`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>PendingCommitment, operator PayloadBuffer</strong></li></ul> | Anyone | Expires an active commitment below its snapshotted approval threshold after the window closes and releases the operator buffer. |
 | `MarkChallengerRevealTimeout`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>challenger refund recipient, Challenge, PendingCommitment, DelegationCluster, protocol fee vault</strong></li></ul> | Anyone | After the last reveal slot, sends the snapshotted matching-reveal penalty to the fee vault and refunds the rest to the challenger. Marks the challenge terminal and restores the pending commitment to its original approval window. |
 | `ClaimPayout`<ul><li>ix-data: <code>empty</code></li><li>accounts: <strong>beneficiary signer, PayoutTimelock</strong></li></ul> | Beneficiary | Low priority. Needed only if dispute payouts are delayed through `PayoutTimelock`; otherwise `ResolveDispute` can pay immediately. |
 
@@ -881,9 +881,9 @@ support replay, but this remains an open design point.
 
 ### Under-Approval
 
-If the window closes below threshold, `ExtendChallengeWindow` applies the
-configured extension/threshold policy. If maximum extensions are exceeded, the
-commitment expires.
+The initial `ExtendChallengeWindow` expires a commitment on its first
+under-approved window. Using `max_window_extensions` is deferred until
+approval carryover and window identity are specified.
 
 ## Validator Repo Responsibilities
 
