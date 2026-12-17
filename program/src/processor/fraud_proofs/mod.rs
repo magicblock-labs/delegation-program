@@ -8,6 +8,7 @@ mod propose_commitment;
 mod raise_challenge;
 mod request_stake_withdrawal;
 mod resolve_dispute;
+mod withdraw_stake;
 
 pub use approve_commitment::*;
 pub use challenger_reveal::*;
@@ -17,3 +18,4 @@ pub use propose_commitment::*;
 pub use raise_challenge::*;
 pub use request_stake_withdrawal::*;
 pub use resolve_dispute::*;
+pub use withdraw_stake::*;

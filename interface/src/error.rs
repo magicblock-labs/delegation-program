@@ -206,6 +206,9 @@ pub enum DlpError {
     #[error("Cluster surplus vault cannot cover the requested balance")]
     InsufficientSurplusVaultBalance = 60,
 
+    #[error("Operator stake withdrawal awaits commitment lock accounting")]
+    OperatorStakeWithdrawalUnavailable = 61,
+
     #[error("An infallible error is encountered possibly due to logic error")]
     InfallibleError = 100,
 }

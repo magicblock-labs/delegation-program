@@ -58,12 +58,13 @@ pub fn process_request_stake_withdrawal(
     Ok(())
 }
 
-fn validate_stake_actor(
+/// Returns the configured payout delay for this Challenge cluster.
+pub(super) fn validate_stake_actor(
     kind: StakeActor,
     actor: &AccountView,
     bond: &AccountView,
     cluster: &AccountView,
-) -> ProgramResult {
+) -> Result<u64, ProgramError> {
     require_signer!(actor);
     let bytes = cluster.try_borrow()?;
     let state = DelegationCluster::decode(&bytes)?;
@@ -75,10 +76,12 @@ fn validate_stake_actor(
         "delegation cluster",
     )?;
     require!(
-        state.discriminator() == DelegationCluster::DISCRIMINATOR
-            && state.challenge_config().is_some(),
+        state.discriminator() == DelegationCluster::DISCRIMINATOR,
         ProgramError::InvalidAccountData
     );
+    let config = state
+        .challenge_config()
+        .ok_or(ProgramError::InvalidAccountData)?;
     if kind == StakeActor::Operator {
         // CHECKPOINT: bind the stake depositor explicitly if validator rotation changes exit authority.
         require_eq_keys!(
@@ -94,7 +97,7 @@ fn validate_stake_actor(
         &kind.bond_pda(cluster.address(), actor.address()),
         ProgramError::InvalidSeeds
     );
-    Ok(())
+    Ok(config.payout_timelock_slots())
 }
 
 fn remove_exiting_verifier(

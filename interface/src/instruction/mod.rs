@@ -56,6 +56,8 @@ pub enum Instruction {
     CloseTerminalAccounts = 121,
     /// Marks a Challenge-cluster actor's bond as exiting.
     RequestStakeWithdrawal = 122,
+    /// Claims eligible stake after the actor's exit delay.
+    WithdrawStake = 123,
 }
 
 impl Instruction {

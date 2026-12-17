@@ -73,5 +73,6 @@ pub fn process_instruction(
         Instruction::RequestStakeWithdrawal => {
             process_request_stake_withdrawal(accounts, data)
         }
+        Instruction::WithdrawStake => process_withdraw_stake(accounts, data),
     }
 }
