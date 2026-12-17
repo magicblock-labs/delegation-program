@@ -3,6 +3,7 @@
 
 mod challenger_reveal;
 mod close_buffer;
+mod close_terminal_accounts;
 mod commit_inline;
 mod commit_many;
 mod commit_staged;
@@ -20,6 +21,7 @@ mod write_buffer;
 
 pub use challenger_reveal::*;
 pub use close_buffer::*;
+pub use close_terminal_accounts::*;
 pub use commit_inline::*;
 pub use commit_many::*;
 pub use commit_staged::*;
