@@ -55,7 +55,15 @@ pub fn process_undelegate(
     data: &[u8],
 ) -> ProgramResult {
     let (
-        [current_validator, delegated_account, owner_program, delegation_state, delegation_cluster, delegation_rent_payer, surplus_vault],
+        [
+            current_validator, // force multi-line
+            delegated_account,
+            owner_program,
+            delegation_state,
+            delegation_cluster,
+            delegation_rent_payer,
+            surplus_vault,
+        ],
         optional_accounts,
     ) = require_n_accounts_with_optionals!(accounts, 7);
 

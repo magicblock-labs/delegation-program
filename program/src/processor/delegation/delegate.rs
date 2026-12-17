@@ -58,7 +58,15 @@ pub fn process_delegate(
     data: &[u8],
 ) -> ProgramResult {
     let (
-        [payer, original_owner, delegation_cluster, protocol_fee_vault, surplus_vault, source_buffer, _system_program],
+        [
+            payer, // force multi-line
+            original_owner,
+            delegation_cluster,
+            protocol_fee_vault,
+            surplus_vault,
+            source_buffer,
+            _system_program,
+        ],
         account_pairs,
     ) = require_n_accounts_with_optionals!(accounts, 7);
 

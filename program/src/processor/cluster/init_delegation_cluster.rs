@@ -41,7 +41,13 @@ pub fn process_init_delegation_cluster(
     data: &[u8],
 ) -> ProgramResult {
     let (
-        [config_authority, cluster_identity, delegation_cluster, _system_program, surplus_vault],
+        [
+            config_authority, // force multi-line
+            cluster_identity,
+            delegation_cluster,
+            _system_program,
+            surplus_vault,
+        ],
         optional_accounts,
     ) = require_n_accounts_with_optionals!(accounts, 5);
     let verifier_registry = match optional_accounts.len() {
