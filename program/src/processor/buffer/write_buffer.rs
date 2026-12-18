@@ -299,9 +299,9 @@ fn write_chunk(
     // and clamps the final growth to the exact account length required for
     // `total_len`.
     // Rent is topped up to the target size before chunk growth begins, so
-    // CallerManaged avoids another rent transfer during each resize. Payer
-    // would fund each resize through a System Program transfer and could be
-    // less efficient for a multi-chunk upload.
+    // CallerManaged avoids another rent transfer during each resize.
+    // ResizeRentPolicy::Payer would fund each resize through a System Program
+    // transfer and could be less efficient for a multi-chunk upload.
     PayloadBuffer::decode_mut(&MaxLenStorage::for_account(
         payload_buffer_account,
         PayloadBuffer::account_data_len_for_payload_capacity(
