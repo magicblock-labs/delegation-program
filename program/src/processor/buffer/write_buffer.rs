@@ -298,7 +298,7 @@ fn write_chunk(
     // account as needed, while MaxLenStorage limits each growth to `resize_step`
     // and clamps the final growth to the exact account length required for
     // `total_len`.
-    PayloadBuffer::decode_mut(&MaxLenStorage::new(
+    PayloadBuffer::decode_mut(&MaxLenStorage::for_storage(
         payload_buffer_account,
         PayloadBuffer::account_data_len_for_payload_capacity(
             buffer_fields.total_len,
