@@ -10,7 +10,7 @@ use pinocchio::{
     AccountView, ProgramResult,
 };
 use wheels::{
-    layout::{Decodable, Encodable, MaxLenStorage},
+    layout::{Decodable, Encodable, MaxLenStorage, ResizeRentPolicy},
     require_eq, require_eq_keys, require_gt, require_le, require_n_accounts,
     require_ne, require_signer,
 };
@@ -298,12 +298,17 @@ fn write_chunk(
     // account as needed, while MaxLenStorage limits each growth to `resize_step`
     // and clamps the final growth to the exact account length required for
     // `total_len`.
-    PayloadBuffer::decode_mut(&MaxLenStorage::new(
+    // Rent is topped up to the target size before chunk growth begins, so
+    // CallerManaged avoids another rent transfer during each resize.
+    // ResizeRentPolicy::Payer would fund each resize through a System Program
+    // transfer and could be less efficient for a multi-chunk upload.
+    PayloadBuffer::decode_mut(&MaxLenStorage::for_account(
         payload_buffer_account,
         PayloadBuffer::account_data_len_for_payload_capacity(
             buffer_fields.total_len,
         )?,
         resize_step,
+        ResizeRentPolicy::CallerManaged,
     ))?
     .payload_mut()
     .extend_from_slice(args.chunk())?;
