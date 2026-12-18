@@ -16,9 +16,7 @@ use wheels::{
 };
 
 use crate::{
-    legacy::processor::fast::utils::pda::{
-        create_pda_with_rent_exempt_lamports, top_up_pda_rent,
-    },
+    legacy::processor::fast::utils::pda::create_pda_with_rent_exempt_lamports,
     requires::{
         is_uninitialized_account, require_initialized_pda,
         require_uninitialized_pda, StandardCtx,
@@ -92,11 +90,8 @@ pub fn process_write_buffer(
             ProgramError::InvalidInstructionData
         );
 
-        let final_len = PayloadBuffer::account_data_len_for_payload_capacity(
-            args.total_len() as usize,
-        )?;
         let rent_exempt_lamports =
-            Rent::get()?.try_minimum_balance(final_len)?;
+            Rent::get()?.try_minimum_balance(PayloadBuffer::MIN_DATA_LEN)?;
 
         create_pda_with_rent_exempt_lamports(
             payload_buffer,
@@ -144,7 +139,7 @@ pub fn process_write_buffer(
         )?;
     }
 
-    write_chunk(payload_buffer, &args, offset, write_end)
+    write_chunk(payer, payload_buffer, &args, offset, write_end)
 }
 
 fn validate_args(
@@ -237,18 +232,7 @@ fn prepare_existing_generation(
         DlpError::PayloadBufferInUse
     );
 
-    let payload_capacity = buffer.payload().capacity();
     drop(account_data);
-
-    if args.total_len() as usize > payload_capacity {
-        top_up_pda_rent(
-            payer,
-            payload_buffer_account,
-            PayloadBuffer::account_data_len_for_payload_capacity(
-                args.total_len() as usize,
-            )?,
-        )?;
-    }
 
     let mut buffer = PayloadBuffer::decode_mut(payload_buffer_account)?;
     buffer.generation_mut().set(args.generation());
@@ -259,6 +243,7 @@ fn prepare_existing_generation(
 }
 
 fn write_chunk(
+    payer: &AccountView,
     payload_buffer_account: &AccountView,
     args: &dpi::WriteBufferArgsView<'_>,
     offset: usize,
@@ -304,7 +289,10 @@ fn write_chunk(
             buffer_fields.total_len,
         )?,
         resize_step,
-        ResizeRentPolicy::CallerManaged,
+        ResizeRentPolicy::Payer {
+            payer,
+            refund_to: None,
+        },
     ))?
     .payload_mut()
     .extend_from_slice(args.chunk())?;
