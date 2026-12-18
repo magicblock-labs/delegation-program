@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "magicblock-delegation-program-api"
-version = "4.0.1"
+version = "4.1.0"
 dependencies = [
  "bincode",
  "borsh 0.10.4",
