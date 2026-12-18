@@ -6,7 +6,6 @@ use dlp::{
     compact,
 };
 use solana_keypair::Keypair;
-use solana_signer::Signer;
 use thiserror::Error;
 
 use crate::{
@@ -60,15 +59,23 @@ pub trait Decrypt: Sized {
     fn decrypt_with_keypair(
         self,
         recipient_keypair: &Keypair,
-    ) -> Result<Self::Output, DecryptError>
-    where
-        Self: Sized,
-    {
+    ) -> Result<Self::Output, DecryptError> {
+        self.decrypt_with_keypair_bytes(&recipient_keypair.to_bytes())
+    }
+
+    /// Decrypt using a serialized Ed25519 keypair, as returned by Solana's
+    /// `Keypair::to_bytes()`: the 32-byte seed followed by the 32-byte public key.
+    fn decrypt_with_keypair_bytes(
+        self,
+        recipient_keypair_bytes: &[u8; 64],
+    ) -> Result<Self::Output, DecryptError> {
+        let ed25519_pubkey = recipient_keypair_bytes
+            .last_chunk()
+            .expect("a 64-byte keypair contains a 32-byte public key");
         let recipient_x25519_secret =
-            encryption::keypair_to_x25519_secret(recipient_keypair)?;
-        let recipient_x25519_pubkey = encryption::ed25519_pubkey_to_x25519(
-            recipient_keypair.pubkey().as_array(),
-        )?;
+            encryption::ed25519_secret_to_x25519(recipient_keypair_bytes)?;
+        let recipient_x25519_pubkey =
+            encryption::ed25519_pubkey_to_x25519(ed25519_pubkey)?;
         self.decrypt(&recipient_x25519_pubkey, &recipient_x25519_secret)
     }
 }
@@ -282,6 +289,7 @@ mod tests {
 
     use super::*;
     use crate::{
+        compat::borsh::{to_vec, BorshDeserialize},
         instruction_builder::{
             Encrypt, Encryptable, EncryptableFrom, PostDelegationInstruction,
         },
@@ -310,7 +318,21 @@ mod tests {
 
         assert_eq!(signers, vec![AccountMeta::new_readonly(signer, true)]);
 
-        let decrypted = actions.decrypt_with_keypair(&validator).unwrap();
+        let serialized = to_vec(&actions).unwrap();
+        let read_actions =
+            || PostDelegationActions::try_from_slice(&serialized).unwrap();
+        let decrypted = read_actions()
+            .decrypt_with_keypair_bytes(&validator.to_bytes())
+            .unwrap();
+        assert_eq!(
+            actions.decrypt_with_keypair(&validator).unwrap(),
+            decrypted
+        );
+        assert!(matches!(
+            read_actions()
+                .decrypt_with_keypair_bytes(&Keypair::new().to_bytes()),
+            Err(DecryptError::DecryptFailed(EncryptionError::OpenFailed))
+        ));
 
         assert_eq!(
             decrypted,
