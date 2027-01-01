@@ -157,7 +157,8 @@ async fn test_commit_inline_steady_state_perf() {
         .await
         .unwrap();
     result.unwrap();
-    assertables::assert_le!(metadata.unwrap().compute_units_consumed, 1_275);
+    // Keep the common full-data commit within the dlp-v2 SBF baseline.
+    assertables::assert_le!(metadata.unwrap().compute_units_consumed, 348);
 
     assert_eq!(
         context

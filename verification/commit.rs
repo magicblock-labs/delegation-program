@@ -36,7 +36,7 @@ pub(crate) open spec fn advance_contract(
     }
 }
 
-pub(crate) open spec fn live_authority(paused: bool, challenge: bool, current: bool) -> bool {
+spec fn live_authority(paused: bool, challenge: bool, current: bool) -> bool {
     current && !paused && !challenge
 }
 
@@ -93,8 +93,8 @@ spec fn committed(r: Request, plan: Commit) -> bool {
 }
 
 spec fn admissible(r: Request) -> bool {
-    &&& r.signed && r.bound && r.current
-    &&& !r.paused && !r.challenge
+    &&& r.signed && r.bound
+    &&& live_authority(r.paused, r.challenge, r.current)
     &&& r.state_len == r.layout_len
     &&& r.balance >= r.rent
     &&& exists |plan: Commit| committed(r, plan)
@@ -120,7 +120,9 @@ fn verify_commit(r: Request) -> (out: Result<Commit, Reject>)
     }
     header(r.signed, r.state_len, r.layout_len)?;
     let cursor = advance(r.bound, r.before, r.submitted, r.allow)?;
-    direct(r.paused, r.challenge, r.current)?;
+    require_unpaused(r.paused)?;
+    require_direct_mode(r.challenge)?;
+    require_current_validator(r.current)?;
     let plan = finish(cursor, r.balance, r.rent, r.len, r.new_len, r.pending)?;
     assert(committed(r, plan));
     Ok(plan)

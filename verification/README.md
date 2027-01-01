@@ -104,8 +104,20 @@ There is no proof for CommitMany, fraud proofs, legacy instructions or
 Undelegate.
 
 The refactor preserves the intended error codes. Extracted checks no longer
-emit their previous `wheels` diagnostics. In local `unit_test_config` SBF
-measurements against `2f5322b9`, the Delegate invocation in
-`test_delegate_creates_cluster_bound_delegation_state` went from 4,233 to
-4,240 CU. `test_commit_inline_steady_state_perf` went from 348 to 363 CU.
-These figures describe those fixtures only.
+emit their previous `wheels` diagnostics.
+
+## Compute units
+
+Local SBF measurements with platform-tools v1.54 and `unit_test_config` cover
+the following fixtures. Other builds and instruction paths can differ.
+
+| Fixture | dlp-v2 (`2f5322b9`) | Initial POC (`c7c94d69`) | Optimized |
+| --- | ---: | ---: | ---: |
+| Delegate in `test_delegate_creates_cluster_bound_delegation_state` | 4,233 | 4,240 | 4,240 |
+| Commit in `test_commit_inline_steady_state_perf` | 348 | 363 | 345 |
+
+Commit checks pause status, direct mode and validator identity in sequence.
+The proof still checks their combined effect against `live_authority`.
+Reading the pending resize before the account length lets the compiler
+reuse the length comparison for the full-data copy. The performance test
+enforces the 348 CU baseline on the successful path without a pending resize.

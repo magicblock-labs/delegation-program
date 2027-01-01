@@ -88,20 +88,32 @@ fn existing_request(requester: u8, allow: bool) -> Result<u8, Reject> {
 }
 
 #[cfg_attr(verus_keep_ghost, verus_spec(result =>
-    ensures result.is_ok() == spec::live_authority(paused, challenge, current)
+    ensures result.is_ok() == !paused
 ))]
 #[inline(always)]
-pub(crate) fn direct(
-    paused: bool,
-    challenge: bool,
-    current: bool,
-) -> Result<(), Reject> {
+pub(crate) fn require_unpaused(paused: bool) -> Result<(), Reject> {
     if paused {
         return Err(Reject::InvalidData);
     }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result.is_ok() == !challenge
+))]
+#[inline(always)]
+pub(crate) fn require_direct_mode(challenge: bool) -> Result<(), Reject> {
     if challenge {
         return Err(Reject::InvalidInstruction);
     }
+    Ok(())
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(result =>
+    ensures result.is_ok() == current
+))]
+#[inline(always)]
+pub(crate) fn require_current_validator(current: bool) -> Result<(), Reject> {
     if !current {
         return Err(Reject::InvalidAuthority);
     }

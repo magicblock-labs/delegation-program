@@ -170,6 +170,12 @@ pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
     };
     validate_direct_cluster_policy(current_validator, &cluster)?;
 
+    // Decode the optional resize before reading the account length. This
+    // lets SBF reuse the length check for the full-data copy on the common
+    // path with no pending resize.
+    let pending = view
+        .resize_args()
+        .map(|args| (args.commit_seq(), args.target_data_len() as usize));
     // No cluster-wide writes here. Only ResizeDelegatedAccount moves rent.
     let plan = policy::finish(
         cursor,
@@ -177,8 +183,7 @@ pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
         view.rent_reserve_lamports(),
         delegated_account.data_len(),
         input.state_update.data_len(),
-        view.resize_args()
-            .map(|args| (args.commit_seq(), args.target_data_len() as usize)),
+        pending,
     )?;
     // SAFETY: The authenticated state PDA is derived from this delegated
     // account, making the two account positions distinct. No other reference
@@ -207,11 +212,14 @@ pub(crate) fn validate_direct_cluster_policy(
     // CHECKPOINT: DelegationState binds the exact cluster account after full
     // validation during delegation. Revisit this trust if clusters ever become
     // closeable or reassignable.
-    policy::direct(
-        cluster.paused(),
-        cluster.challenge_config().is_some(),
-        address_eq(cluster.current_validator(), current_validator.address()),
-    )?;
+    // Check each fact as we read it. Passing all three booleans to one
+    // helper makes SBF materialize the address comparison before branching.
+    policy::require_unpaused(cluster.paused())?;
+    policy::require_direct_mode(cluster.challenge_config().is_some())?;
+    policy::require_current_validator(address_eq(
+        cluster.current_validator(),
+        current_validator.address(),
+    ))?;
     Ok(())
 }
 
