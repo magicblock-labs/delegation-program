@@ -12,3 +12,7 @@ lint:
 
 fmt:
 	cargo +nightly fmt
+
+.PHONY: verify
+verify:
+	python3 verification/check.py --self-test
