@@ -5,14 +5,16 @@ use dpi::{
     UndelegationRequester,
 };
 use pinocchio::{
-    address::PDA_MARKER, error::ProgramError, AccountView, Address,
-    ProgramResult,
+    address::{address_eq, PDA_MARKER},
+    error::ProgramError,
+    AccountView, Address, ProgramResult,
 };
 use wheels::{
     layout::{Decodable, LayoutStorageMutUnchecked},
-    require, require_eq, require_eq_keys, require_ge, require_signer,
+    require, require_eq_keys,
 };
 
+use super::policy::{commit as policy, copy_payload, Cursor};
 use crate::{apply_diff_in_place, requires::require_initialized_pda};
 
 pub(crate) trait CommitStateUpdate {
@@ -31,7 +33,7 @@ impl CommitStateUpdate for FullDataUpdate<'_> {
 
     #[inline(always)]
     fn apply(self, account_data: &mut [u8]) -> ProgramResult {
-        account_data.copy_from_slice(self.0);
+        copy_payload(account_data, self.0);
         Ok(())
     }
 }
@@ -69,7 +71,12 @@ pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
     delegation_cluster: &AccountView,
     input: CommitInput<Update>,
 ) -> ProgramResult {
-    require_signer!(current_validator);
+    const { assert!(DelegationState::OFFSET_BUMP < DelegationState::DATA_LEN) };
+    policy::header(
+        current_validator.is_signer(),
+        delegation_state.data_len(),
+        DelegationState::DATA_LEN,
+    )?;
     // SAFETY: this function's caller guarantees exclusive state-data access.
     let state_data = unsafe {
         LayoutStorageMutUnchecked::borrow_data_mut_unchecked(delegation_state)
@@ -96,17 +103,6 @@ pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
     //   proves this binding.
     // The canonical state address is still validated below. Any check not listed
     // here must not be assumed safe to omit.
-    // return: 201 CU
-
-    //if delegation_state.data_len() < 100000 {
-    //    return Ok(());
-    //}
-
-    require_eq!(
-        state_data.len(),
-        DelegationState::DATA_LEN,
-        ProgramError::InvalidAccountData
-    );
 
     // Note that the bump must be read directly before creating the unchecked
     // DelegationState view: it authenticates the state PDA, while creating the
@@ -151,38 +147,17 @@ pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
         )
     };
 
-    let (
-        rent_reserve_lamports,
-        previous_undelegation_requester,
-        next_undelegation_requester,
-        resize_args,
-    ) = {
-        let state = state.as_view();
-        validate_commit_state(delegation_cluster, &state, input.commit_seq)?;
-        let previous_undelegation_requester = state.undelegation_requester();
-        let next_undelegation_requester = if previous_undelegation_requester
-            == UndelegationRequester::None.value()
-        {
-            if input.allow_undelegation {
-                UndelegationRequester::Validator.value()
-            } else {
-                previous_undelegation_requester
-            }
-        } else {
-            resolve_existing_undelegation_requester(
-                previous_undelegation_requester,
-                input.allow_undelegation,
-            )?
-        };
-        (
-            state.rent_reserve_lamports(),
-            previous_undelegation_requester,
-            next_undelegation_requester,
-            state.resize_args().map(|args| {
-                (args.commit_seq(), args.target_data_len() as usize)
-            }),
-        )
-    };
+    let view = state.as_view();
+    let previous_requester = view.undelegation_requester();
+    let cursor = policy::advance(
+        address_eq(view.delegation_cluster(), delegation_cluster.address()),
+        Cursor {
+            seq: view.last_commit_seq(),
+            requester: previous_requester,
+        },
+        input.commit_seq,
+        input.allow_undelegation,
+    )?;
 
     // SAFETY: The authenticated DelegationState binds this exact cluster,
     // which Delegate fully validates. The canonical state and cluster PDA
@@ -195,69 +170,36 @@ pub(crate) unsafe fn apply_commit<Update: CommitStateUpdate>(
     };
     validate_direct_cluster_policy(current_validator, &cluster)?;
 
-    require_ge!(
+    // Decode the optional resize before reading the account length. This
+    // lets SBF reuse the length check for the full-data copy on the common
+    // path with no pending resize.
+    let pending = view
+        .resize_args()
+        .map(|args| (args.commit_seq(), args.target_data_len() as usize));
+    // No cluster-wide writes here. Only ResizeDelegatedAccount moves rent.
+    let plan = policy::finish(
+        cursor,
         delegated_account.lamports(),
-        rent_reserve_lamports,
-        DlpError::InvalidDelegatedState
-    );
-
-    let next_data_len = input.state_update.data_len();
-    if let Some((resize_commit_seq, resize_target_data_len)) = resize_args {
-        require_eq!(
-            input.commit_seq,
-            resize_commit_seq,
-            DlpError::NonceOutOfOrder
-        );
-        require_eq!(
-            next_data_len,
-            resize_target_data_len,
-            DlpError::InvalidDelegatedState
-        );
-    }
-    // CHECKPOINT: Parallel finalization across different delegated accounts is
-    // a core design goal. Do not move resizing, rent movement, or any other
-    // cluster-wide write into the commit instructions.
-    // ResizeDelegatedAccount owns those
-    // mutations so this hot path needs only account-local writes and a read-only
-    // DelegationCluster.
-    require_eq!(
-        next_data_len,
+        view.rent_reserve_lamports(),
         delegated_account.data_len(),
-        DlpError::InsufficientRent
-    );
+        input.state_update.data_len(),
+        pending,
+    )?;
     // SAFETY: The authenticated state PDA is derived from this delegated
     // account, making the two account positions distinct. No other reference
     // to the delegated account data is alive in this instruction.
     let account_data = unsafe { delegated_account.borrow_unchecked_mut() };
     input.state_update.apply(account_data)?;
 
-    state.last_commit_seq_mut().set(input.commit_seq);
-    if resize_args.is_some() {
+    state.last_commit_seq_mut().set(plan.cursor.seq);
+    if plan.clear_resize {
         state.resize_args_mut().set(None)?;
     }
-    if next_undelegation_requester != previous_undelegation_requester {
-        *state.undelegation_requester_mut() = next_undelegation_requester;
+    if plan.cursor.requester != previous_requester {
+        *state.undelegation_requester_mut() = plan.cursor.requester;
     }
 
     Ok(())
-}
-
-#[cold]
-#[inline(never)]
-fn resolve_existing_undelegation_requester(
-    requester: u8,
-    allow_undelegation: bool,
-) -> Result<u8, ProgramError> {
-    match requester {
-        value if value == UndelegationRequester::Validator.value() => {
-            Err(DlpError::AlreadyUndelegated.into())
-        }
-        value if value == UndelegationRequester::OwnerProgram.value() => {
-            require!(allow_undelegation, DlpError::OwnerRequestedUndelegation);
-            Ok(value)
-        }
-        _ => Err(ProgramError::InvalidAccountData),
-    }
 }
 
 /// Validates the live policy read from a cluster already authenticated through
@@ -270,19 +212,14 @@ pub(crate) fn validate_direct_cluster_policy(
     // CHECKPOINT: DelegationState binds the exact cluster account after full
     // validation during delegation. Revisit this trust if clusters ever become
     // closeable or reassignable.
-    require!(!cluster.paused(), ProgramError::InvalidAccountData);
-    require_eq!(
-        cluster.challenge_config().is_none(),
-        true,
-        ProgramError::InvalidInstructionData
-    );
-    require_eq_keys!(
-        @no_key_logs;
+    // Check each fact as we read it. Passing all three booleans to one
+    // helper makes SBF materialize the address comparison before branching.
+    policy::require_unpaused(cluster.paused())?;
+    policy::require_direct_mode(cluster.challenge_config().is_some())?;
+    policy::require_current_validator(address_eq(
         cluster.current_validator(),
         current_validator.address(),
-        DlpError::InvalidAuthority
-    );
-
+    ))?;
     Ok(())
 }
 
@@ -295,21 +232,11 @@ pub(crate) fn validate_commit_state(
     state: &DelegationStateView<'_>,
     commit_seq: u32,
 ) -> ProgramResult {
-    require_eq_keys!(
-        @no_key_logs;
-        state.delegation_cluster(),
-        delegation_cluster.address(),
-        ProgramError::InvalidAccountData
-    );
-    require_eq!(
+    policy::sequence(
+        address_eq(state.delegation_cluster(), delegation_cluster.address()),
+        state.last_commit_seq(),
         commit_seq,
-        state
-            .last_commit_seq()
-            .checked_add(1)
-            .ok_or(DlpError::Overflow)?,
-        DlpError::NonceOutOfOrder
-    );
-
+    )?;
     Ok(())
 }
 

@@ -1,6 +1,7 @@
 mod commit;
 mod commit_many;
 mod delegate;
+mod policy;
 mod surplus_vault;
 mod undelegate;
 

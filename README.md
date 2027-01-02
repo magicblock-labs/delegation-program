@@ -49,6 +49,10 @@ cargo llvm-cov --manifest-path program/Cargo.toml --test test_commit_state
 `llvm-cov` currently does not work with instructions that perform CPIs, such
 as delegate and undelegate.
 
+Run `make verify` to check the [Verus proof of concept](verification/README.md)
+for v2 Delegate and single-account Direct Commit. The guide covers setup,
+the contracts, and which parts of each instruction remain outside the proof.
+
 ## Upgrading the program
 
 Upgrades go through a Squads multisig whose vault holds the upgrade authority.

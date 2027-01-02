@@ -1,22 +1,20 @@
 use delegation_program_interface as dpi;
 use dpi::{
-    error::DlpError,
     pda::{DELEGATION_CLUSTER_SEED, DELEGATION_STATE_SEED},
-    DelegationCluster, DelegationState, UndelegationRequester,
-    DELEGATION_FEE_LAMPORTS,
+    DelegationCluster, DelegationState, DELEGATION_FEE_LAMPORTS,
 };
 use pinocchio::{
-    address::{Address, PDA_MARKER},
+    address::{address_eq, Address, PDA_MARKER},
     cpi::{Seed, Signer},
     error::ProgramError,
     sysvars::{clock::Clock, rent::Rent, Sysvar},
     AccountView, ProgramResult,
 };
 use wheels::{
-    layout::Decodable, require, require_eq, require_eq_keys, require_ge,
-    require_owned_by, require_signer,
+    layout::Decodable, require, require_eq, require_eq_keys, require_owned_by,
 };
 
+use super::policy::{copy_payload, delegate as policy};
 use crate::{
     legacy::processor::{
         fast::utils::{
@@ -50,17 +48,7 @@ pub(crate) fn process_delegate(
         surplus_vault,
     } = accounts;
 
-    require_signer!(payer);
-
-    require!(
-        !account_pairs.is_empty(),
-        ProgramError::InvalidInstructionData
-    );
-    require_eq!(
-        account_pairs.len() % 2,
-        0,
-        ProgramError::InvalidInstructionData
-    );
+    policy::batch(payer.is_signer(), account_pairs.len())?;
 
     let delegation_cluster_data = delegation_cluster.try_borrow()?;
     let delegation_cluster_state =
@@ -83,16 +71,14 @@ pub(crate) fn process_delegate(
         &DelegationCluster::DISCRIMINATOR,
         ProgramError::InvalidAccountData
     );
-    require!(
-        !delegation_cluster_state.paused(),
-        ProgramError::InvalidAccountData
-    );
-    require_eq_keys!(
-        delegation_cluster_state.protocol_fee_vault(),
-        protocol_fee_vault.address(),
-        ProgramError::InvalidAccountData
-    );
-    require!(protocol_fee_vault.is_writable(), ProgramError::Immutable);
+    policy::cluster(
+        delegation_cluster_state.paused(),
+        address_eq(
+            delegation_cluster_state.protocol_fee_vault(),
+            protocol_fee_vault.address(),
+        ),
+        protocol_fee_vault.is_writable(),
+    )?;
     validate_surplus_vault(surplus_vault, &delegation_cluster_state, true)?;
     drop(delegation_cluster_data);
 
@@ -122,8 +108,10 @@ pub(crate) fn process_delegate(
             return Err(ProgramError::InvalidInstructionData);
         };
 
-        require_signer!(delegated_account);
-        require_owned_by!(delegated_account, &crate::ID);
+        policy::account(
+            delegated_account.is_signer(),
+            delegated_account.owned_by(&crate::ID),
+        )?;
 
         let delegation_state_bump = dpi::requires::require_uninitialized_pda(
             delegation_state,
@@ -136,25 +124,19 @@ pub(crate) fn process_delegate(
 
         let required_rent =
             rent.try_minimum_balance(delegated_account.data_len())?;
-        let delegated_account_top_up = if delegated_account.lamports() == 0
-            && delegated_account.is_data_empty()
-        {
-            required_rent
-        } else {
-            0
-        };
-        let outgoing_lamports = DELEGATION_FEE_LAMPORTS
-            .checked_add(delegated_account_top_up)
-            .ok_or(DlpError::Overflow)?;
-        let state_creation_lamports = delegation_state_rent
-            .checked_add(outgoing_lamports)
-            .ok_or(DlpError::Overflow)?;
+        let funding = policy::funding(
+            delegated_account.lamports(),
+            delegated_account.is_data_empty(),
+            required_rent,
+            delegation_state_rent,
+            DELEGATION_FEE_LAMPORTS,
+        )?;
 
         create_pda_with_rent_exempt_lamports(
             delegation_state,
             &crate::ID,
             DelegationState::DATA_LEN,
-            state_creation_lamports,
+            funding.target,
             &[Signer::from(&[
                 Seed::from(DELEGATION_STATE_SEED),
                 Seed::from(delegated_account.address().as_ref()),
@@ -167,20 +149,14 @@ pub(crate) fn process_delegate(
         // the delegation fee and any empty-account rent in that transfer, then
         // distribute them directly from the newly DLP-owned state account. This
         // avoids separate System Program transfer CPIs.
-        delegation_state.lamports_decrement_by(outgoing_lamports)?;
+        delegation_state.lamports_decrement_by(funding.outgoing)?;
         protocol_fee_vault.lamports_increment_by(DELEGATION_FEE_LAMPORTS)?;
-        if delegated_account_top_up != 0 {
-            delegated_account
-                .lamports_increment_by(delegated_account_top_up)?;
+        if funding.top_up != 0 {
+            delegated_account.lamports_increment_by(funding.top_up)?;
         }
 
-        let delegated_account_lamports = delegated_account.lamports();
-        require_ge!(
-            delegated_account_lamports,
-            required_rent,
-            DlpError::InsufficientRent
-        );
-        let surplus_lamports = delegated_account_lamports - required_rent;
+        let opening =
+            policy::open(delegated_account.lamports(), required_rent)?;
         let mut state = DelegationState::decode_mut(delegation_state)?;
         *state.discriminator_mut() = DelegationState::DISCRIMINATOR;
         *state.bump_mut() = delegation_state_bump;
@@ -191,36 +167,30 @@ pub(crate) fn process_delegate(
         state.delegation_slot_mut().set(delegation_slot);
         // Record the full balance before moving surplus into the pooled vault;
         // the validator needs it to initialize the account on the ER.
-        state
-            .delegated_lamports_mut()
-            .set(delegated_account_lamports);
-        state.rent_reserve_lamports_mut().set(required_rent);
-        state.last_commit_seq_mut().set(0);
-        *state.undelegation_requester_mut() =
-            UndelegationRequester::None.value();
+        state.delegated_lamports_mut().set(opening.balance);
+        state.rent_reserve_lamports_mut().set(opening.reserve);
+        state.last_commit_seq_mut().set(opening.cursor.seq);
+        *state.undelegation_requester_mut() = opening.cursor.requester;
         state.finalized_lamports_mut().set(None);
         state.resize_args_mut().set(None)?;
 
-        let Some((account_data, source_tail)) =
-            remaining_payload.split_at_checked(delegated_account.data_len())
-        else {
-            return Err(ProgramError::InvalidAccountData);
-        };
+        let (account_data, source_tail) = policy::take_payload(
+            remaining_payload,
+            delegated_account.data_len(),
+        )?;
         if !account_data.is_empty() {
-            delegated_account
-                .try_borrow_mut()?
-                .copy_from_slice(account_data);
+            copy_payload(
+                &mut delegated_account.try_borrow_mut()?,
+                account_data,
+            );
         }
         remaining_payload = source_tail;
 
-        delegated_account.lamports_decrement_by(surplus_lamports)?;
-        surplus_vault.lamports_increment_by(surplus_lamports)?;
+        delegated_account.lamports_decrement_by(opening.surplus)?;
+        surplus_vault.lamports_increment_by(opening.surplus)?;
     }
 
-    require!(
-        remaining_payload.is_empty(),
-        ProgramError::InvalidAccountData
-    );
+    policy::end_of_payload(remaining_payload)?;
 
     Ok(())
 }

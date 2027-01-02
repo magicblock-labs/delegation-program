@@ -2,12 +2,13 @@ use delegation_program::solana_program;
 use delegation_program_interface as dpi;
 use dpi::{
     instruction::{
-        delegate_inline, delegate_many_inline, delegate_many_staged,
-        delegate_staged, MAX_INLINE_DELEGATE_PAYLOAD_LEN,
+        commit_inline, delegate_inline, delegate_many_inline,
+        delegate_many_staged, delegate_staged, MAX_INLINE_DELEGATE_PAYLOAD_LEN,
     },
     legacy::pda::{fees_vault_pda, DELEGATE_BUFFER_TAG},
     pda::{delegation_state_pda, surplus_vault_pda, DELEGATION_STATE_SEED},
-    DelegationState, UndelegationRequester, DELEGATION_FEE_LAMPORTS,
+    CommitInlineArgs, CommitPayloadKind, DelegationState,
+    UndelegationRequester, DELEGATION_FEE_LAMPORTS,
 };
 use solana_program::{
     account_info::AccountInfo,
@@ -143,6 +144,71 @@ async fn test_delegate_creates_cluster_bound_delegation_state() {
             .unwrap(),
         surplus_vault_lamports + DELEGATED_ACCOUNT_SURPLUS
     );
+}
+
+#[tokio::test]
+async fn test_direct_commits_use_the_state_created_by_delegate() {
+    let validator = Keypair::new();
+    let context = setup_delegate_for_validator(validator.pubkey()).await;
+    let delegated = &context.accounts[0];
+    submit_delegate(&context, delegated.address).await.unwrap();
+
+    // Exercise the adapter boundary. No fabricated DelegationState is used.
+    for seq in 1..=3 {
+        let ix = commit_inline(
+            validator.pubkey(),
+            context.delegation_cluster,
+            delegated.address,
+            CommitInlineArgs {
+                commit_seq: seq,
+                allow_undelegation: seq == 2,
+                payload_kind: CommitPayloadKind::FullData.value(),
+                payload: vec![seq as u8; delegated.buffer_data.len()],
+            },
+        )
+        .unwrap();
+        let tx = Transaction::new_signed_with_payer(
+            &[ix],
+            Some(&context.payer.pubkey()),
+            &[&context.payer, &validator],
+            context.banks.get_latest_blockhash().await.unwrap(),
+        );
+        let result = context.banks.process_transaction(tx).await;
+        if seq < 3 {
+            result.unwrap();
+        } else {
+            assert!(matches!(
+                result,
+                Err(BanksClientError::TransactionError(
+                    TransactionError::InstructionError(
+                        0, InstructionError::Custom(code)
+                    )
+                )) if code == dpi::error::DlpError::AlreadyUndelegated as u32
+            ));
+        }
+    }
+
+    let state_account = context
+        .banks
+        .get_account(delegation_state_pda(&delegated.address))
+        .await
+        .unwrap()
+        .unwrap();
+    let state = DelegationState::decode(&state_account.data).unwrap();
+    assert_eq!(state.last_commit_seq(), 2);
+    assert_eq!(
+        state.undelegation_requester(),
+        UndelegationRequester::Validator.value()
+    );
+    assert_eq!(state.delegated_lamports(), delegated.opening_lamports);
+    let account = context
+        .banks
+        .get_account(delegated.address)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(account.data, vec![2; delegated.buffer_data.len()]);
+    assert_eq!(account.lamports, state.rent_reserve_lamports());
 }
 
 #[tokio::test]
@@ -664,6 +730,12 @@ async fn test_delegate_funds_empty_zero_lamport_account_before_recording_state()
 }
 
 async fn setup_delegate_test() -> DelegateTestContext {
+    setup_delegate_for_validator(Pubkey::new_unique()).await
+}
+
+async fn setup_delegate_for_validator(
+    validator: Pubkey,
+) -> DelegateTestContext {
     let mut program_test = ProgramTest::default();
     program_test.prefer_bpf(true);
     program_test.add_program("delegation_program", dpi::ID, None);
@@ -784,7 +856,7 @@ async fn setup_delegate_test() -> DelegateTestContext {
         &payer,
         &config_authority,
         blockhash,
-        direct_cluster_args(Pubkey::new_unique()),
+        direct_cluster_args(validator),
     )
     .await;
     let surplus_vault = surplus_vault_pda(&delegation_cluster);
