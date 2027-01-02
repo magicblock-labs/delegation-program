@@ -1,0 +1,9 @@
+{
+  "name": "delegation-program-scripts",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@solana/web3.js": "1.98.4",
+    "@sqds/multisig": "2.1.4"
+  }
+}
