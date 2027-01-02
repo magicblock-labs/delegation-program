@@ -1,0 +1,53 @@
+name: Propose Protocol Fees Claim
+
+# Opens a Squads proposal that claims the protocol fees vault. The fees go to
+# the Squads vault holding the program's upgrade authority, the only account
+# allowed to claim. Members approve and execute in Squads.
+#
+# Reuses the <cluster>-program-upgrade environments of propose-program-upgrade.yml:
+#   secrets   RPC_URL, SQUADS_PROPOSER_KEYPAIR (Initiate-only multisig member)
+#   variable  SQUADS_MULTISIG_PDA (multisig whose vault is the upgrade authority)
+
+on:
+  workflow_dispatch:
+    inputs:
+      cluster:
+        description: Target cluster
+        type: choice
+        options: [devnet, mainnet]
+        default: devnet
+      proposal_name:
+        description: Squads proposal memo
+        default: Claim protocol fees
+      dry_run:
+        description: Simulate the claim and the proposal only; create nothing
+        type: boolean
+        default: false
+
+concurrency: protocol-fees-claim-${{ inputs.cluster }}
+
+permissions:
+  contents: read
+
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.cluster }}-program-upgrade
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # --ignore-scripts: dependency lifecycle hooks never run next to the keypair.
+      - name: Install dependencies
+        run: npm ci --prefix .github/scripts --ignore-scripts --no-audit --no-fund
+
+      - name: Simulate and propose
+        env:
+          RPC_URL: ${{ secrets.RPC_URL }}
+          PROPOSER_KEYPAIR: ${{ secrets.SQUADS_PROPOSER_KEYPAIR }}
+          MULTISIG: ${{ vars.SQUADS_MULTISIG_PDA }}
+          PROPOSAL_NAME: ${{ inputs.proposal_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: node .github/scripts/propose-protocol-fees-claim.mjs
