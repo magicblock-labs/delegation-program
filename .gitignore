@@ -15,3 +15,4 @@ tests/integration/test-ledger
 sdk/ts/lib
 sdk/ts/node_modules
 
+.github/scripts/node_modules
